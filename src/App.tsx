@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
   BookOpen,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   Columns2,
+  Compass,
   Download,
   Eye,
   ImagePlus,
@@ -15,6 +17,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import { BackgroundSoundscapeManager } from './backgroundSoundscape';
 import { LEVELS } from './levels';
@@ -26,7 +29,17 @@ import {
 import { EngineHudSnapshot, ScrollRevealMode, ShadowPuzzleEngine } from './shadowPuzzleEngine';
 
 const CHAPTER_NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
-const STORAGE_KEY = 'shadow_of_guilin_progress_v1';
+const LEGACY_STORAGE_KEY = 'shadow_of_guilin_progress_v1';
+const STORAGE_KEY_V2 = 'shadow_of_guilin_progress_v2';
+const SPEEDRUN_THRESHOLD_SEC = 25;
+
+interface LevelProgressRecord {
+  stars: number;
+  bestSeconds: number | null;
+  speedrun: boolean;
+  noHint: boolean;
+  perfect: boolean;
+}
 
 function formatDuration(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -35,19 +48,45 @@ function formatDuration(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
 
-function loadSavedStars(): Record<number, number> {
+function loadSavedProgress(): Record<number, LevelProgressRecord> {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, number>;
-    const out: Record<number, number> = {};
-    for (const [k, v] of Object.entries(parsed)) {
+    const rawV2 = window.localStorage.getItem(STORAGE_KEY_V2);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as Record<string, Partial<LevelProgressRecord>>;
+      const out: Record<number, LevelProgressRecord> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        const id = Number(k);
+        if (Number.isFinite(id) && v && typeof v.stars === 'number') {
+          out[id] = {
+            stars: v.stars,
+            bestSeconds: typeof v.bestSeconds === 'number' ? v.bestSeconds : null,
+            speedrun: Boolean(v.speedrun),
+            noHint: Boolean(v.noHint),
+            perfect: Boolean(v.perfect) || v.stars >= 3,
+          };
+        }
+      }
+      return out;
+    }
+
+    // Migrate legacy star-only progress gracefully
+    const rawLegacy = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (!rawLegacy) return {};
+    const parsedLegacy = JSON.parse(rawLegacy) as Record<string, number>;
+    const migrated: Record<number, LevelProgressRecord> = {};
+    for (const [k, v] of Object.entries(parsedLegacy)) {
       const id = Number(k);
-      if (Number.isFinite(id) && typeof v === 'number') {
-        out[id] = v;
+      if (Number.isFinite(id) && typeof v === 'number' && v > 0) {
+        migrated[id] = {
+          stars: v,
+          bestSeconds: null,
+          speedrun: false,
+          noHint: v >= 3,
+          perfect: v >= 3,
+        };
       }
     }
-    return out;
+    return migrated;
   } catch {
     return {};
   }
@@ -86,7 +125,9 @@ export default function App() {
   const [compareMode, setCompareMode] = useState<'dual' | 'slider'>('dual');
   const [compareSplit, setCompareSplit] = useState<number>(50);
   const [saveFeedback, setSaveFeedback] = useState(false);
-  const [solvedStars, setSolvedStars] = useState<Record<number, number>>(() => loadSavedStars());
+  const [levelProgress, setLevelProgress] = useState<Record<number, LevelProgressRecord>>(() =>
+    loadSavedProgress()
+  );
 
   const currentLevel = useMemo(
     () => LEVELS.find((l) => l.id === hud.levelId) ?? LEVELS[0],
@@ -156,19 +197,43 @@ export default function App() {
     }
   }, [hud.phase, hud.levelId, currentLevel]);
 
-  // Reset modal presentation & persist solved star rating on POSTCARD entry
+  // Reset modal presentation & persist solved stars + achievement badges on POSTCARD entry
   useEffect(() => {
     if (hud.phase === 'POSTCARD') {
       setHidePostcardModal(false);
       setChapterPickerOpen(false);
       setCompareMode('dual');
       setCompareSplit(50);
-      setSolvedStars((prev) => {
-        const best = Math.max(prev[hud.levelId] ?? 0, hud.stars);
-        if (best === prev[hud.levelId]) return prev;
-        const next = { ...prev, [hud.levelId]: best };
+      setLevelProgress((prev) => {
+        const existing = prev[hud.levelId];
+        const runSec = Math.max(1, Math.round(hud.elapsedSeconds));
+        const earnedSpeedrun = hud.elapsedSeconds <= SPEEDRUN_THRESHOLD_SEC;
+        const earnedNoHint = hud.hintsUsed === 0;
+        const earnedPerfect = hud.stars >= 3;
+
+        const nextRecord: LevelProgressRecord = {
+          stars: Math.max(existing?.stars ?? 0, hud.stars),
+          bestSeconds:
+            existing?.bestSeconds != null ? Math.min(existing.bestSeconds, runSec) : runSec,
+          speedrun: Boolean(existing?.speedrun) || earnedSpeedrun,
+          noHint: Boolean(existing?.noHint) || earnedNoHint,
+          perfect: Boolean(existing?.perfect) || earnedPerfect,
+        };
+
+        if (
+          existing &&
+          existing.stars === nextRecord.stars &&
+          existing.bestSeconds === nextRecord.bestSeconds &&
+          existing.speedrun === nextRecord.speedrun &&
+          existing.noHint === nextRecord.noHint &&
+          existing.perfect === nextRecord.perfect
+        ) {
+          return prev;
+        }
+
+        const next = { ...prev, [hud.levelId]: nextRecord };
         try {
-          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+          window.localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(next));
         } catch {
           // Ignore storage quota errors
         }
@@ -177,7 +242,7 @@ export default function App() {
     } else {
       setHidePostcardModal(false);
     }
-  }, [hud.phase, hud.levelId, hud.stars]);
+  }, [hud.phase, hud.levelId, hud.stars, hud.elapsedSeconds, hud.hintsUsed]);
 
   const handleSelectLevel = useCallback((levelId: number) => {
     setHidePostcardModal(false);
@@ -273,7 +338,19 @@ export default function App() {
   const showPostcard = hud.phase === 'POSTCARD' && !hidePostcardModal;
   const isPlayingOrIntro = hud.phase === 'INTRO' || hud.phase === 'PLAYING';
   const proximityPct = Math.round(hud.proximity * 100);
-  const solvedCount = Object.keys(solvedStars).length;
+  const solvedCount = Object.keys(levelProgress).length;
+  const totalBadgesEarned = useMemo(
+    () =>
+      Object.values(levelProgress).reduce(
+        (sum, rec) => sum + (rec.speedrun ? 1 : 0) + (rec.noHint ? 1 : 0) + (rec.perfect ? 1 : 0),
+        0
+      ),
+    [levelProgress]
+  );
+  const totalBadgesPossible = LEVELS.length * 3;
+  const runEarnedSpeedrun = hud.elapsedSeconds <= SPEEDRUN_THRESHOLD_SEC;
+  const runEarnedNoHint = hud.hintsUsed === 0;
+  const runEarnedPerfect = hud.stars >= 3;
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#0d1215] text-[#ede7d9]">
@@ -441,74 +518,149 @@ export default function App() {
           onClick={() => setChapterPickerOpen(false)}
         >
           <div
-            className="w-full max-w-[680px] border border-[#d6c6a5]/25 bg-[#10171b] p-5 sm:p-7 shadow-2xl"
+            className="w-full max-w-[740px] border border-[#d6c6a5]/25 bg-[#10171b] p-5 sm:p-7 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-4 pb-4 border-b border-[#d6c6a5]/14">
+            <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#d6c6a5]/14">
               <div>
                 <h2 className="font-serif-cn text-xl sm:text-2xl font-semibold text-[#f4ede0]">
                   桂林十景 · 寻影画册
                 </h2>
-                <p className="mt-1 text-xs text-[#9ca7a4]">
-                  已点亮 <span className="font-mono-num text-[#dfd0ae]">{solvedCount}</span> / {LEVELS.length} 处桂林名胜
-                </p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#9ca7a4]">
+                  <span>
+                    已点亮 <span className="font-mono-num text-[#dfd0ae]">{solvedCount}</span> / {LEVELS.length} 处桂林名胜
+                  </span>
+                  <span aria-hidden="true" className="text-[#d6c6a5]/25">
+                    ·
+                  </span>
+                  <span>
+                    成就徽章 <span className="font-mono-num text-[#dfd0ae]">{totalBadgesEarned}</span> / {totalBadgesPossible}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#7f8c89]">
+                  <span className="inline-flex items-center gap-1">
+                    <Zap className="w-3 h-3 text-[#d4b472]" />
+                    <span>神速寻影（{SPEEDRUN_THRESHOLD_SEC}秒内）</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Compass className="w-3 h-3 text-[#7bc2b2]" />
+                    <span>无提示通关（0次灵犀）</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Award className="w-3 h-3 text-[#d27b6f]" />
+                    <span>影韵天成（三星）</span>
+                  </span>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setChapterPickerOpen(false)}
                 aria-label="关闭画册"
-                className="flex items-center justify-center min-w-[40px] min-h-[40px] border border-[#d6c6a5]/18 text-[#b4bdb9] hover:text-white hover:border-[#d6c6a5]/40 transition-colors"
+                className="flex items-center justify-center min-w-[40px] min-h-[40px] border border-[#d6c6a5]/18 text-[#b4bdb9] hover:text-white hover:border-[#d6c6a5]/40 transition-colors shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[65vh] overflow-y-auto pr-0.5">
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[62vh] overflow-y-auto pr-0.5">
               {LEVELS.map((lvl, idx) => {
                 const active = lvl.id === hud.levelId;
-                const earned = solvedStars[lvl.id] ?? 0;
+                const rec = levelProgress[lvl.id];
+                const earned = rec?.stars ?? 0;
+                const hasSpeedrun = Boolean(rec?.speedrun);
+                const hasNoHint = Boolean(rec?.noHint);
+                const hasPerfect = Boolean(rec?.perfect);
+
                 return (
                   <button
                     key={lvl.id}
                     type="button"
                     onClick={() => handleSelectLevel(lvl.id)}
-                    className={`flex items-center justify-between gap-3 text-left px-3.5 py-3 border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8c399] ${
+                    className={`flex flex-col gap-2.5 text-left px-3.5 py-3 border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8c399] ${
                       active
                         ? 'border-[#7ac4b2]/60 bg-[#19302e]'
                         : 'border-[#d6c6a5]/14 bg-[#141d22] hover:border-[#d6c6a5]/35 hover:bg-[#19242a]'
                     }`}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className={`flex items-center justify-center w-8 h-8 shrink-0 font-serif-cn text-sm border ${
-                          active
-                            ? 'border-[#8ad2c2]/50 bg-[#254944] text-[#f5efe2]'
-                            : 'border-[#d6c6a5]/18 bg-[#0e1418] text-[#c7beaa]'
-                        }`}
-                      >
-                        {CHAPTER_NUMERALS[idx]}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="font-serif-cn text-sm font-medium text-[#f3ece0] truncate">
-                          {lvl.title}
+                    <div className="flex items-center justify-between gap-3 w-full">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`flex items-center justify-center w-8 h-8 shrink-0 font-serif-cn text-sm border ${
+                            active
+                              ? 'border-[#8ad2c2]/50 bg-[#254944] text-[#f5efe2]'
+                              : 'border-[#d6c6a5]/18 bg-[#0e1418] text-[#c7beaa]'
+                          }`}
+                        >
+                          {CHAPTER_NUMERALS[idx]}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-serif-cn text-sm font-medium text-[#f3ece0] truncate">
+                            {lvl.title}
+                          </div>
+                          <div className="text-[11px] text-[#9aa5a2] truncate mt-0.5">
+                            {lvl.location}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-[#9aa5a2] truncate mt-0.5">
-                          {lvl.location}
-                        </div>
+                      </div>
+
+                      <div className="shrink-0 text-right">
+                        {earned > 0 ? (
+                          <div>
+                            <div className="text-xs tracking-wider text-[#d4b472]" aria-label={`已获 ${earned} 星`}>
+                              {'★'.repeat(earned)}
+                              <span className="text-[#d6c6a5]/20">{'★'.repeat(3 - earned)}</span>
+                            </div>
+                            {rec?.bestSeconds != null && (
+                              <div className="font-mono-num text-[10px] text-[#8fa09c] mt-0.5">
+                                {formatDuration(rec.bestSeconds)}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-[#7a8683]">
+                            {active ? '寻影中' : '未入画'}
+                          </span>
+                        )}
                       </div>
                     </div>
 
-                    <div className="shrink-0 text-right">
-                      {earned > 0 ? (
-                        <div className="text-xs tracking-wider text-[#d4b472]" aria-label={`已获 ${earned} 星`}>
-                          {'★'.repeat(earned)}
-                          <span className="text-[#d6c6a5]/20">{'★'.repeat(3 - earned)}</span>
-                        </div>
-                      ) : (
-                        <span className="text-[11px] text-[#7a8683]">
-                          {active ? '寻影中' : '未入画'}
-                        </span>
-                      )}
+                    {/* Per-Level Achievement Badges Row */}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#d6c6a5]/10">
+                      <span
+                        title={`神速寻影：${SPEEDRUN_THRESHOLD_SEC} 秒内完成拼合`}
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] border transition-colors ${
+                          hasSpeedrun
+                            ? 'border-[#c9a35b]/45 bg-[#292214] text-[#e6c988]'
+                            : 'border-[#d6c6a5]/10 bg-[#0e1417]/60 text-[#5d6866]'
+                        }`}
+                      >
+                        <Zap className="w-2.5 h-2.5" />
+                        <span>神速寻影</span>
+                      </span>
+
+                      <span
+                        title="无提示通关：全程未使用「灵犀」提示独立通关"
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] border transition-colors ${
+                          hasNoHint
+                            ? 'border-[#68b3a2]/45 bg-[#142926] text-[#a5dcd0]'
+                            : 'border-[#d6c6a5]/10 bg-[#0e1417]/60 text-[#5d6866]'
+                        }`}
+                      >
+                        <Compass className="w-2.5 h-2.5" />
+                        <span>无提示通关</span>
+                      </span>
+
+                      <span
+                        title="影韵天成：获得三星完美评价"
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] border transition-colors ${
+                          hasPerfect
+                            ? 'border-[#c86255]/45 bg-[#2a1715] text-[#e6a49a]'
+                            : 'border-[#d6c6a5]/10 bg-[#0e1417]/60 text-[#5d6866]'
+                        }`}
+                      >
+                        <Award className="w-2.5 h-2.5" />
+                        <span>影韵天成</span>
+                      </span>
                     </div>
                   </button>
                 );
@@ -835,9 +987,9 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Unboxed Stats Row */}
+              {/* Unboxed Stats Row + Earned Run Achievement Stamps */}
               <div className="mt-4 pt-4 border-t border-[#3b4442]/14 flex flex-wrap items-center justify-between gap-3 text-xs text-[#5c6662]">
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                   <span>
                     寻影耗时{' '}
                     <strong className="font-mono-num text-[#1c2628] font-medium ml-1">
@@ -860,6 +1012,29 @@ export default function App() {
                       ))}
                     </span>
                   </span>
+
+                  {(runEarnedSpeedrun || runEarnedNoHint || runEarnedPerfect) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {runEarnedSpeedrun && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] border border-[#9f7a38]/40 bg-[#efe3c8] text-[#6d4f1c]">
+                          <Zap className="w-2.5 h-2.5" />
+                          <span>神速寻影</span>
+                        </span>
+                      )}
+                      {runEarnedNoHint && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] border border-[#3a7568]/40 bg-[#dfece8] text-[#225247]">
+                          <Compass className="w-2.5 h-2.5" />
+                          <span>无提示通关</span>
+                        </span>
+                      )}
+                      {runEarnedPerfect && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] border border-[#a43e32]/35 bg-[#f2dfdc] text-[#83281e]">
+                          <Award className="w-2.5 h-2.5" />
+                          <span>影韵天成</span>
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <button

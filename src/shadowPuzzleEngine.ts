@@ -10,7 +10,11 @@ import {
   createStyledSilhouetteCanvas,
   createXuanPaperCanvas,
 } from './proceduralArt';
-import { createRevealShaderMaterial, createWaterShaderMaterial } from './shaders';
+import {
+  applySoftShadowPenumbraShader,
+  createRevealShaderMaterial,
+  createWaterShaderMaterial,
+} from './shaders';
 
 export type GamePhase = 'INTRO' | 'PLAYING' | 'SNAPPING' | 'REVEAL' | 'POSTCARD';
 export type ScrollRevealMode = 'photo' | 'silhouette';
@@ -287,7 +291,8 @@ export class ShadowPuzzleEngine {
     keyLight.shadow.camera.far = 13.6;
     keyLight.shadow.bias = -0.0001;
     keyLight.shadow.normalBias = 0.0005;
-    keyLight.shadow.radius = 1.1;
+    // Calibrated optical penumbra radius (scaled by shadow map resolution so physical feather width stays consistent)
+    keyLight.shadow.radius = this.isSoftwareGl ? 1.9 : 3.4;
     scene.add(keyLight);
     scene.add(keyLight.target);
     this.keyLight = keyLight;
@@ -530,6 +535,8 @@ export class ShadowPuzzleEngine {
     paperTex.anisotropy = maxAniso;
     this.xuanPaperTex = paperTex;
 
+    const softShadowTaps = this.isSoftwareGl ? 8 : 16;
+
     const scrollPaperMat = new THREE.MeshStandardMaterial({
       map: paperTex,
       roughness: 0.98,
@@ -537,12 +544,13 @@ export class ShadowPuzzleEngine {
       envMapIntensity: 0.0,
       fog: false,
     });
+    applySoftShadowPenumbraShader(scrollPaperMat, softShadowTaps);
     const scrollPaperMesh = new THREE.Mesh(new THREE.PlaneGeometry(SCROLL_W, SCROLL_H), scrollPaperMat);
     scrollPaperMesh.receiveShadow = true;
     scrollPaperMesh.castShadow = false;
     scrollGroup.add(scrollPaperMesh);
 
-    // Dedicated Deep-Ink Shadow Layer directly over Xuan paper for crisp, unmistakable jet-black fragment shadows
+    // Dedicated Deep-Ink Soft Shadow Layer directly over Xuan paper for rich, optically diffused sumi-ink edges
     const inkShadowMat = new THREE.ShadowMaterial({
       color: 0x050809,
       opacity: 0.82,
@@ -553,6 +561,7 @@ export class ShadowPuzzleEngine {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
+    applySoftShadowPenumbraShader(inkShadowMat, softShadowTaps);
     const inkShadowMesh = new THREE.Mesh(new THREE.PlaneGeometry(SCROLL_W, SCROLL_H), inkShadowMat);
     inkShadowMesh.position.z = 0.004;
     inkShadowMesh.receiveShadow = true;

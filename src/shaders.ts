@@ -1,5 +1,48 @@
 import * as THREE from 'three';
 
+const THREE_PCF_5TAP_BLOCK = `shadow = (
+\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 0, 5, phi ) * radius, shadowCoord.z ) ) +
+\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 1, 5, phi ) * radius, shadowCoord.z ) ) +
+\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 2, 5, phi ) * radius, shadowCoord.z ) ) +
+\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 3, 5, phi ) * radius, shadowCoord.z ) ) +
+\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 4, 5, phi ) * radius, shadowCoord.z ) )
+\t\t\t\t) * 0.2;`;
+
+/**
+ * Upgrades Three.js's built-in 5-tap shadow lookup on a scroll-receiving material into a
+ * smooth multi-tap Gaussian-weighted Vogel-disk Soft Shadow penumbra GLSL kernel.
+ * Preserves deep sumi-ink umbra density while feathering the outer shadow boundary
+ * like real optical light diffusion across Xuan paper.
+ */
+export function applySoftShadowPenumbraShader(
+  material: THREE.Material,
+  sampleCount: 8 | 16 = 16
+): void {
+  const customShadowPars = THREE.ShaderChunk.shadowmap_pars_fragment.replace(
+    THREE_PCF_5TAP_BLOCK,
+    `float sumShadow = 0.0;
+\t\t\t\tfloat sumWeight = 0.0;
+\t\t\t\tfor ( int i = 0; i < ${sampleCount}; i ++ ) {
+\t\t\t\t\tvec2 offset = vogelDiskSample( i, ${sampleCount}, phi );
+\t\t\t\t\tfloat r2 = dot( offset, offset );
+\t\t\t\t\t// Gaussian optical penumbra weight: dense core umbra + silky diffused outer edge
+\t\t\t\t\tfloat w = exp( -1.65 * r2 );
+\t\t\t\t\tsumShadow += texture( shadowMap, vec3( shadowCoord.xy + offset * radius, shadowCoord.z ) ) * w;
+\t\t\t\t\tsumWeight += w;
+\t\t\t\t}
+\t\t\t\tshadow = smoothstep( 0.04, 0.96, sumShadow / sumWeight );`
+  );
+
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <shadowmap_pars_fragment>',
+      customShadowPars
+    );
+  };
+  material.customProgramCacheKey = () => `guilin_soft_shadow_penumbra_${sampleCount}`;
+  material.needsUpdate = true;
+}
+
 /**
  * Custom GLSL Ink-Bleed Reveal Shader (`RevealShaderMaterial`)
  * Uniforms strictly matching Tech Spec §5:
@@ -85,7 +128,15 @@ export function createRevealShaderMaterial(
         }
 
         // 2. Active Reveal Transition (uProgress: 0.0 -> 1.0)
-        float silCenter = texture2D(uSilhouetteTex, vUv).r;
+        // Soft 5-tap optical feathering on silhouette mask so ink bloom seamlessly matches the soft cast shadow
+        vec2 silPx = vec2(1.8 / 1024.0, 1.8 / 640.0);
+        float silCenter = (
+          texture2D(uSilhouetteTex, vUv).r * 0.40 +
+          texture2D(uSilhouetteTex, vUv + vec2( silPx.x,  silPx.y)).r * 0.15 +
+          texture2D(uSilhouetteTex, vUv + vec2(-silPx.x,  silPx.y)).r * 0.15 +
+          texture2D(uSilhouetteTex, vUv + vec2( silPx.x, -silPx.y)).r * 0.15 +
+          texture2D(uSilhouetteTex, vUv + vec2(-silPx.x, -silPx.y)).r * 0.15
+        );
         float insideSil = 1.0 - silCenter;
         vec3 paperCol = texture2D(uPaperTex, vUv).rgb;
         // Subtle animated drifting river mist & gentle water shimmer in lower third
