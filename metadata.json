@@ -1,0 +1,6 @@
+{
+  "name": "寻影·桂林 (Shadow of Guilin)",
+  "description": "融合 3D 视错觉光影投射与东方青绿水墨美学的空间解谜体验——旋转悬浮石块碎片，在宣纸卷轴上还原象鼻山、兴坪佳境与九马画山的经典剪影。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
