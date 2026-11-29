@@ -219,7 +219,10 @@ export function createSilhouetteMaskCanvas(level: LevelConfig, width = 1024, hei
   ctx.fillRect(0, 0, width, height);
 
   ctx.fillStyle = '#000000';
-  const allPieces = [...level.pieces, ...(level.layer2Pieces ?? [])];
+  const allPieces =
+    level.silhouettePieces && level.silhouettePieces.length > 0
+      ? level.silhouettePieces
+      : [...level.pieces, ...(level.layer2Pieces ?? [])];
   for (const piece of allPieces) {
     tracePiecePath(ctx, piece, width, height);
     ctx.fill();
@@ -256,7 +259,10 @@ export function createStyledSilhouetteCanvas(
   ctx.fillRect(0, 0, width, height);
 
   // Compute lowest Y (highest screen y) of the silhouette to draw a delicate horizontal mist ground line
-  const allPieces = [...level.pieces, ...(level.layer2Pieces ?? [])];
+  const allPieces =
+    level.silhouettePieces && level.silhouettePieces.length > 0
+      ? level.silhouettePieces
+      : [...level.pieces, ...(level.layer2Pieces ?? [])];
   let minUvY = 0.24;
   for (const piece of allPieces) {
     for (const [, v] of piece.points) {

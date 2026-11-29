@@ -242,6 +242,38 @@ export class ZenAudioEngine {
     this.playGuqinNote(880.0, 0.06, 1.5, now + 0.14);
   }
 
+  /** Crisp ascending pentatonic jade chime when a fragment & its shadow lock into place */
+  private lastLockChimeTime = 0;
+
+  public playPieceLockChime(lockedRatio: number): void {
+    this.unlock();
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastLockChimeTime < 0.11) return;
+    this.lastLockChimeTime = now;
+
+    const clamped = Math.max(0, Math.min(1, lockedRatio));
+    const idx = Math.min(
+      PENTATONIC_HZ.length - 1,
+      Math.floor(clamped * (PENTATONIC_HZ.length - 1))
+    );
+    const freq = PENTATONIC_HZ[idx];
+    this.playGuqinNote(freq, 0.085, 0.95, now);
+
+    // Subtle crystalline jade harmonic overtone
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq * 2.0, now);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.042, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.46);
+  }
+
   private playGuqinNote(freq: number, peakGain: number, duration: number, startTime?: number): void {
     if (!this.ctx || !this.masterGain) return;
     const t0 = startTime ?? this.ctx.currentTime;

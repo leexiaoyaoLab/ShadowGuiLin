@@ -265,3 +265,111 @@ export function createWaterShaderMaterial(): THREE.ShaderMaterial {
     `,
   });
 }
+
+/**
+ * Custom GLSL Locked-Shadow Highlight Overlay for the Xuan-paper scroll.
+ * Reads a dynamically updated 1024x640 mask texture:
+ * - R channel: union silhouette of all locked fragments' exact projected shadows
+ * - G channel: most recently locked fragment(s) for a crisp golden lock-in pulse
+ * Renders a refined antique-gold / celadon-jade luminous contour & warm inner sheen
+ * strictly over locked shadows, fading cleanly to 0 during post-solve REVEAL/POSTCARD.
+ */
+export function createLockedShadowHighlightMaterial(
+  lockedMaskTex: THREE.Texture
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1.5,
+    polygonOffsetUnits: -1.5,
+    uniforms: {
+      uLockedMaskTex: { value: lockedMaskTex },
+      uTime: { value: 0.0 },
+      uFlash: { value: 0.0 },
+      uOpacity: { value: 1.0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uLockedMaskTex;
+      uniform float uTime;
+      uniform float uFlash;
+      uniform float uOpacity;
+
+      varying vec2 vUv;
+
+      void main() {
+        if (uOpacity <= 0.001) {
+          discard;
+        }
+
+        vec4 c = texture2D(uLockedMaskTex, vUv);
+        float mask = c.r;
+        float recent = c.g;
+
+        vec2 px = vec2(1.0 / 1024.0, 1.0 / 640.0);
+        vec2 rInner = px * 2.5;
+        vec2 rOuter = px * 5.6;
+
+        // 8-direction ring for crisp inner gilded contour along the union boundary
+        float n0 = texture2D(uLockedMaskTex, vUv + vec2( rInner.x, 0.0)).r;
+        float n1 = texture2D(uLockedMaskTex, vUv + vec2(-rInner.x, 0.0)).r;
+        float n2 = texture2D(uLockedMaskTex, vUv + vec2(0.0,  rInner.y)).r;
+        float n3 = texture2D(uLockedMaskTex, vUv + vec2(0.0, -rInner.y)).r;
+        float n4 = texture2D(uLockedMaskTex, vUv + vec2( rInner.x * 0.71,  rInner.y * 0.71)).r;
+        float n5 = texture2D(uLockedMaskTex, vUv + vec2(-rInner.x * 0.71,  rInner.y * 0.71)).r;
+        float n6 = texture2D(uLockedMaskTex, vUv + vec2( rInner.x * 0.71, -rInner.y * 0.71)).r;
+        float n7 = texture2D(uLockedMaskTex, vUv + vec2(-rInner.x * 0.71, -rInner.y * 0.71)).r;
+        float minInner = min(min(min(n0, n1), min(n2, n3)), min(min(n4, n5), min(n6, n7)));
+
+        // 8-direction ring for soft warm outer optical glow hugging the locked shadow on Xuan paper
+        float o0 = texture2D(uLockedMaskTex, vUv + vec2( rOuter.x, 0.0)).r;
+        float o1 = texture2D(uLockedMaskTex, vUv + vec2(-rOuter.x, 0.0)).r;
+        float o2 = texture2D(uLockedMaskTex, vUv + vec2(0.0,  rOuter.y)).r;
+        float o3 = texture2D(uLockedMaskTex, vUv + vec2(0.0, -rOuter.y)).r;
+        float o4 = texture2D(uLockedMaskTex, vUv + vec2( rOuter.x * 0.71,  rOuter.y * 0.71)).r;
+        float o5 = texture2D(uLockedMaskTex, vUv + vec2(-rOuter.x * 0.71,  rOuter.y * 0.71)).r;
+        float o6 = texture2D(uLockedMaskTex, vUv + vec2( rOuter.x * 0.71, -rOuter.y * 0.71)).r;
+        float o7 = texture2D(uLockedMaskTex, vUv + vec2(-rOuter.x * 0.71, -rOuter.y * 0.71)).r;
+        float avgOuter = (o0 + o1 + o2 + o3 + o4 + o5 + o6 + o7) * 0.125;
+
+        if (mask < 0.004 && avgOuter < 0.004) {
+          discard;
+        }
+
+        float innerRim = smoothstep(0.06, 0.82, mask * (1.0 - minInner));
+        float outerGlow = smoothstep(0.02, 0.58, avgOuter) * (1.0 - mask);
+        float sheen = 0.5 + 0.5 * sin((vUv.x * 5.2 + vUv.y * 3.1) - uTime * 1.15);
+
+        // Antique gold & celadon-jade palette harmonious with Guilin ink-wash scroll
+        vec3 bodyTint = mix(vec3(0.42, 0.76, 0.67), vec3(0.92, 0.77, 0.42), 0.62 + 0.18 * sheen);
+        vec3 rimColor = vec3(1.0, 0.89, 0.54);
+        vec3 haloColor = vec3(0.93, 0.75, 0.36);
+        vec3 flashColor = vec3(1.0, 0.95, 0.74);
+
+        float bodyAlpha = mask * (0.24 + 0.05 * sheen);
+        float rimAlpha = innerRim * 0.86;
+        float haloAlpha = outerGlow * 0.42;
+        float flashAlpha = recent * uFlash * 0.52;
+
+        float totalAlpha = clamp(max(max(bodyAlpha, rimAlpha), max(haloAlpha, flashAlpha)), 0.0, 0.94) * uOpacity;
+        if (totalAlpha <= 0.002) {
+          discard;
+        }
+
+        vec3 col = mix(haloColor, bodyTint, smoothstep(0.0, 0.4, mask));
+        col = mix(col, rimColor, clamp(innerRim * 0.92, 0.0, 1.0));
+        col = mix(col, flashColor, clamp(recent * uFlash * 0.75, 0.0, 1.0));
+
+        gl_FragColor = vec4(col, totalAlpha);
+      }
+    `,
+  });
+}
+

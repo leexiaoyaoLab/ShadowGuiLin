@@ -1,3 +1,4 @@
+import guilin00Photo from './assets/photos/guilin_00.jpg';
 import guilin01Photo from './assets/photos/guilin_01.jpg';
 import guilin02Photo from './assets/photos/guilin_02.jpg';
 import guilin03Photo from './assets/photos/guilin_03.jpg';
@@ -8,8 +9,10 @@ import guilin07Photo from './assets/photos/guilin_07.jpg';
 import guilin08Photo from './assets/photos/guilin_08.jpg';
 import guilin09Photo from './assets/photos/guilin_09.jpg';
 import guilin10Photo from './assets/photos/guilin_10.jpg';
+import { DIFFICULTY_SPECS, DifficultyTier, fractureLevelPieces } from './fragmentDifficulty';
 
 export type ControlMode = 'SINGLE_2DOF' | 'DUAL_LAYER' | 'FULL_3DOF';
+export type { DifficultyTier } from './fragmentDifficulty';
 
 export interface SilhouettePieceDef {
   id: string;
@@ -34,9 +37,16 @@ export interface LevelConfig {
   poemAuthor: string;
   description: string;
   controlMode: ControlMode;
+  difficultyTier: DifficultyTier;
+  difficultyLabel: string;
+  difficultyShortLabel: string;
+  difficultyRank: 0 | 1 | 2 | 3 | 4;
   toleranceDeg: number;
   pieceCount: number;
   depthSpread: number;
+  speedrunSec: number;
+  star3Sec: number;
+  star2Sec: number;
   initialEulerDeg: [number, number, number];
   /** Optional secondary layer offset for dual-layer levels */
   initialLayer2Deg?: number;
@@ -45,8 +55,12 @@ export interface LevelConfig {
   /** Public repository photo attribution (Wikimedia Commons author & license) */
   photoCredit: string;
   hintText: string;
+  /** Finely fractured, depth-dispersed 3D gameplay shards */
   pieces: SilhouettePieceDef[];
+  /** Optional independent secondary shadow-layer shards for DUAL_LAYER levels */
   layer2Pieces?: SilhouettePieceDef[];
+  /** Exact unfractured target silhouette polygons for pixel-perfect reveal mask & postcard */
+  silhouettePieces: SilhouettePieceDef[];
 }
 
 /**
@@ -94,6 +108,170 @@ function pagodaTier(
     [Number((cx + halfWallW).toFixed(4)), Number(yBottom.toFixed(4))],
   ];
 }
+
+// ============================================================================
+// LEVEL 0 (PROLOGUE TUTORIAL): 《漓江初影》 漓江 · 兴坪渔火
+// Photo: Wikimedia Commons "Cormorant Fisherman on the Li River.jpg" (CC BY-SA 2.0)
+// 7 clean, iconic, beginner-friendly pieces: triple left karst peaks, distant
+// river-gap spires, right twin karst peaks, bamboo raft with cormorants, and
+// standing Li River fisherman with woven basket.
+// ============================================================================
+const LEVEL_0_PIECES: SilhouettePieceDef[] = [
+  // Left riverbank treeline & steep karst spire
+  {
+    id: 'l0_left_peak',
+    depthFactor: -0.78,
+    thickness: 0.22,
+    material: 'slate',
+    points: [
+      [0.000, 0.352],
+      [0.000, 0.555],
+      [0.022, 0.535],
+      [0.048, 0.625],
+      [0.086, 0.672],
+      [0.118, 0.635],
+      [0.136, 0.562],
+      [0.154, 0.562],
+      [0.154, 0.352],
+    ],
+  },
+  // Iconic grand left-center rounded Guilin karst dome
+  {
+    id: 'l0_main_dome',
+    depthFactor: 0.66,
+    thickness: 0.25,
+    material: 'slate',
+    points: [
+      [0.144, 0.352],
+      [0.144, 0.585],
+      [0.172, 0.725],
+      [0.214, 0.774],
+      [0.256, 0.776],
+      [0.296, 0.742],
+      [0.336, 0.658],
+      [0.336, 0.352],
+    ],
+  },
+  // Mid-left twin karst hump sloping toward central sky gap
+  {
+    id: 'l0_mid_peak',
+    depthFactor: -0.42,
+    thickness: 0.23,
+    material: 'slate',
+    points: [
+      [0.326, 0.352],
+      [0.326, 0.665],
+      [0.358, 0.702],
+      [0.394, 0.692],
+      [0.436, 0.608],
+      [0.464, 0.455],
+      [0.478, 0.352],
+    ],
+  },
+  // Soft distant karst cones peeking across the river gap
+  {
+    id: 'l0_distant_spires',
+    depthFactor: 0.32,
+    thickness: 0.18,
+    material: 'slate',
+    points: [
+      [0.465, 0.352],
+      [0.478, 0.505],
+      [0.498, 0.515],
+      [0.528, 0.468],
+      [0.558, 0.462],
+      [0.594, 0.442],
+      [0.614, 0.452],
+      [0.638, 0.410],
+      [0.638, 0.352],
+    ],
+  },
+  // Right iconic twin karst domes & lakeside bamboo forest
+  {
+    id: 'l0_right_peaks',
+    depthFactor: -0.64,
+    thickness: 0.22,
+    material: 'slate',
+    points: [
+      [0.628, 0.352],
+      [0.642, 0.498],
+      [0.666, 0.565],
+      [0.696, 0.562],
+      [0.728, 0.500],
+      [0.768, 0.532],
+      [0.790, 0.604],
+      [0.822, 0.598],
+      [0.858, 0.558],
+      [0.896, 0.495],
+      [0.938, 0.552],
+      [0.974, 0.568],
+      [1.000, 0.562],
+      [1.000, 0.352],
+    ],
+  },
+  // Foreground Li River bamboo raft with perched cormorants at prow & stern
+  {
+    id: 'l0_bamboo_raft',
+    depthFactor: 0.88,
+    thickness: 0.19,
+    material: 'bronze',
+    bevelSize: 0.008,
+    points: [
+      [0.174, 0.175],
+      [0.198, 0.218],
+      [0.214, 0.216],
+      [0.222, 0.198],
+      [0.236, 0.242],
+      [0.252, 0.242],
+      [0.258, 0.198],
+      [0.718, 0.192],
+      [0.735, 0.285],
+      [0.762, 0.295],
+      [0.752, 0.262],
+      [0.736, 0.196],
+      [0.736, 0.145],
+      [0.178, 0.160],
+    ],
+  },
+  // Woven cormorant bamboo basket on the raft
+  {
+    id: 'l0_raft_basket',
+    depthFactor: -0.90,
+    thickness: 0.18,
+    material: 'bronze',
+    bevelSize: 0.008,
+    points: [
+      [0.366, 0.185],
+      [0.362, 0.275],
+      [0.372, 0.315],
+      [0.395, 0.258],
+      [0.432, 0.254],
+      [0.438, 0.185],
+    ],
+  },
+  // Standing Li River fisherman casting his net in the center of the raft
+  {
+    id: 'l0_fisherman',
+    depthFactor: 0.48,
+    thickness: 0.19,
+    material: 'bronze',
+    bevelSize: 0.007,
+    points: [
+      [0.486, 0.180],
+      [0.482, 0.268],
+      [0.476, 0.322],
+      [0.492, 0.348],
+      [0.492, 0.368],
+      [0.508, 0.368],
+      [0.512, 0.346],
+      [0.542, 0.312],
+      [0.532, 0.296],
+      [0.512, 0.312],
+      [0.508, 0.238],
+      [0.514, 0.180],
+    ],
+  },
+];
 
 // ============================================================================
 // LEVEL 1: 《水月洞天》 桂林 · 象鼻山
@@ -1757,8 +1935,82 @@ const LEVEL_10_PIECES: SilhouettePieceDef[] = [
   },
 ];
 
+interface RawLevelSeed {
+  id: number;
+  chapter: string;
+  title: string;
+  location: string;
+  poem: string;
+  poemAuthor: string;
+  description: string;
+  controlMode: ControlMode;
+  difficultyTier: DifficultyTier;
+  initialEulerDeg: [number, number, number];
+  initialLayer2Deg?: number;
+  layer2SourceIds?: string[];
+  realPhotoAsset: string;
+  photoCredit: string;
+  hintText: string;
+  rawPieces: SilhouettePieceDef[];
+}
+
+function buildLevel(seed: RawLevelSeed): LevelConfig {
+  const spec = DIFFICULTY_SPECS[seed.difficultyTier];
+  const fractured = fractureLevelPieces(
+    seed.id,
+    seed.rawPieces,
+    seed.difficultyTier,
+    seed.layer2SourceIds
+  );
+
+  return {
+    id: seed.id,
+    chapter: seed.chapter,
+    title: seed.title,
+    location: seed.location,
+    poem: seed.poem,
+    poemAuthor: seed.poemAuthor,
+    description: seed.description,
+    controlMode: seed.controlMode,
+    difficultyTier: seed.difficultyTier,
+    difficultyLabel: spec.label,
+    difficultyShortLabel: spec.shortLabel,
+    difficultyRank: spec.rank,
+    toleranceDeg: spec.toleranceDeg,
+    pieceCount: fractured.totalShardCount,
+    depthSpread: spec.depthSpread,
+    speedrunSec: spec.speedrunSec,
+    star3Sec: spec.star3Sec,
+    star2Sec: spec.star2Sec,
+    initialEulerDeg: seed.initialEulerDeg,
+    initialLayer2Deg: seed.initialLayer2Deg,
+    realPhotoAsset: seed.realPhotoAsset,
+    photoCredit: seed.photoCredit,
+    hintText: seed.hintText,
+    pieces: fractured.pieces,
+    layer2Pieces: fractured.layer2Pieces,
+    silhouettePieces: seed.rawPieces,
+  };
+}
+
 export const LEVELS: LevelConfig[] = [
-  {
+  buildLevel({
+    id: 0,
+    chapter: '序章',
+    title: '漓江初影',
+    location: '漓江 · 兴坪渔火',
+    poem: '孤舟蓑笠翁，独钓寒江雪。一篙撑破镜，烟波入画来。',
+    poemAuthor: '漓江行舟引咏',
+    description: '新手引导序章：薄暮下的漓江水波如镜，渔翁立于竹筏撒网，远处喀斯特峰峦层叠，由此开启寻影之旅。',
+    controlMode: 'SINGLE_2DOF',
+    difficultyTier: 'TUTORIAL',
+    initialEulerDeg: [16, -46, 0],
+    realPhotoAsset: guilin00Photo,
+    photoCredit: 'Wikimedia Commons · Rod Waddington (CC BY-SA 2.0)',
+    hintText: '新手引导 · 按住画布左右/上下拖拽旋转浮石（或按方向键微调），令群峰与竹筏剪影在卷轴上重合',
+    rawPieces: LEVEL_0_PIECES,
+  }),
+  buildLevel({
     id: 1,
     chapter: '第一关',
     title: '水月洞天',
@@ -1767,16 +2019,14 @@ export const LEVELS: LevelConfig[] = [
     poemAuthor: '宋 · 蓟北处士《和水月洞韵》',
     description: '漓江与桃花江汇流之处，山形酷似巨象伸鼻汲饮江水，鼻身之间天然拱洞如半轮明月映入碧波。',
     controlMode: 'SINGLE_2DOF',
-    toleranceDeg: 6.0,
-    pieceCount: LEVEL_1_PIECES.length,
-    depthSpread: 3.5,
-    initialEulerDeg: [36, -50, 0],
+    difficultyTier: 'NOVICE',
+    initialEulerDeg: [48, -72, 0],
     realPhotoAsset: guilin01Photo,
     photoCredit: 'Wikimedia Commons · xiquinhosilva (CC BY 2.0)',
-    hintText: '象鼻与水月洞的轮廓最挑剔：先把斜着的那块压低一点。',
-    pieces: LEVEL_1_PIECES,
-  },
-  {
+    hintText: '入门双轴 · 拖拽旋转浮石（方向键 / WASD 微调），令散落碎影在宣纸上归位成画',
+    rawPieces: LEVEL_1_PIECES,
+  }),
+  buildLevel({
     id: 2,
     chapter: '第二关',
     title: '渔舟唱晚',
@@ -1785,16 +2035,14 @@ export const LEVELS: LevelConfig[] = [
     poemAuthor: '唐 · 韩愈《送桂州严大夫》',
     description: '兴坪黄布倒影处奇峰罗列、石笋擎天，二十元人民币背后的经典山水画卷于江波舟影间徐徐展开。',
     controlMode: 'SINGLE_2DOF',
-    toleranceDeg: 2.0,
-    pieceCount: LEVEL_2_PIECES.length,
-    depthSpread: 3.8,
-    initialEulerDeg: [-34, 52, 0],
+    difficultyTier: 'NOVICE',
+    initialEulerDeg: [-54, 78, 0],
     realPhotoAsset: guilin02Photo,
     photoCredit: 'Wikimedia Commons · Chinatravelsavvy (CC BY-SA 3.0)',
-    hintText: '峰尖和江岸是两把标尺，先让其中一把咬准。',
-    pieces: LEVEL_2_PIECES,
-  },
-  {
+    hintText: '入门双轴 · 拖拽旋转浮石（方向键 / WASD 微调），在疏密碎影间寻回群峰与舟影',
+    rawPieces: LEVEL_2_PIECES,
+  }),
+  buildLevel({
     id: 3,
     chapter: '第三关',
     title: '画山神骏',
@@ -1803,16 +2051,14 @@ export const LEVELS: LevelConfig[] = [
     poemAuthor: '清 · 漓江题壁咏',
     description: '百丈临江绝壁五色斑驳，细观石纹起伏，宛若群骏凌空嘶鸣、腾跃于烟云峭壁与碧波之间。',
     controlMode: 'SINGLE_2DOF',
-    toleranceDeg: 2.0,
-    pieceCount: LEVEL_3_PIECES.length,
-    depthSpread: 4.0,
-    initialEulerDeg: [40, -58, 0],
+    difficultyTier: 'ADEPT',
+    initialEulerDeg: [66, -104, 0],
     realPhotoAsset: guilin03Photo,
     photoCredit: 'Wikimedia Commons · landagent (CC BY-SA 3.0)',
-    hintText: '峭壁的棱线一直错位时，锁住一根轴再调另一根。',
-    pieces: LEVEL_3_PIECES,
-  },
-  {
+    hintText: '进阶细碎 · 碎片已大幅细分且景深拉远，请细辨影群聚散方向，耐心旋石合影',
+    rawPieces: LEVEL_3_PIECES,
+  }),
+  buildLevel({
     id: 4,
     chapter: '第四关',
     title: '日月双辉',
@@ -1821,16 +2067,14 @@ export const LEVELS: LevelConfig[] = [
     poemAuthor: '桂林两江四湖题咏',
     description: '杉湖碧波之中，九层铜铸日塔与七层琉璃月塔遥相呼应，晴空丽日下飞檐层叠、塔影双清。',
     controlMode: 'SINGLE_2DOF',
-    toleranceDeg: 2.0,
-    pieceCount: LEVEL_4_PIECES.length,
-    depthSpread: 3.8,
-    initialEulerDeg: [-36, -54, 0],
+    difficultyTier: 'ADEPT',
+    initialEulerDeg: [-70, -118, 0],
     realPhotoAsset: guilin04Photo,
     photoCredit: 'Wikimedia Commons · xiquinhosilva (CC BY 2.0)',
-    hintText: '双塔的飞檐会替你数数：哪一层重了影，就是偏了。',
-    pieces: LEVEL_4_PIECES,
-  },
-  {
+    hintText: '进阶细碎 · 飞檐与塔身已打散为多层深浅碎石，先找竖直轴向，再微调俯仰使重檐严丝合缝',
+    rawPieces: LEVEL_4_PIECES,
+  }),
+  buildLevel({
     id: 5,
     chapter: '第五关',
     title: '登楼望江',
@@ -1839,16 +2083,14 @@ export const LEVELS: LevelConfig[] = [
     poemAuthor: '唐 · 宋之问《题逍遥楼》',
     description: '始建于唐武德年间的桂州名楼，三重飞檐高踞古城墙垣之上，颜真卿题匾留韵，气势恢弘典雅。',
     controlMode: 'SINGLE_2DOF',
-    toleranceDeg: 2.0,
-    pieceCount: LEVEL_5_PIECES.length,
-    depthSpread: 3.9,
-    initialEulerDeg: [38, 56, 0],
+    difficultyTier: 'ADEPT',
+    initialEulerDeg: [74, 112, 0],
     realPhotoAsset: guilin05Photo,
     photoCredit: 'Wikimedia Commons · 神樂坂秀吉 (CC0)',
-    hintText: '每层重檐都是一条横线，横线平行了就快成了。',
-    pieces: LEVEL_5_PIECES,
-  },
-  {
+    hintText: '进阶细碎 · 屋檐与城垣碎石纵横错位，可配合「正视卷轴」观察大势后再微调对齐',
+    rawPieces: LEVEL_5_PIECES,
+  }),
+  buildLevel({
     id: 6,
     chapter: '第六关',
     title: '巷陌古韵',
@@ -1856,17 +2098,23 @@ export const LEVELS: LevelConfig[] = [
     poem: '青砖黛瓦马头墙，回廊挂落花格窗。',
     poemAuthor: '桂林古城旧韵',
     description: '明清留存的桂林历史古巷，四柱巍峨的“东西巷”石牌坊矗立街口，穿坊而入满巷皆是古城烟火气。',
-    controlMode: 'SINGLE_2DOF',
-    toleranceDeg: 2.0,
-    pieceCount: LEVEL_6_PIECES.length,
-    depthSpread: 3.9,
-    initialEulerDeg: [-38, 48, 0],
+    controlMode: 'DUAL_LAYER',
+    difficultyTier: 'LAYERED',
+    initialEulerDeg: [-64, 102, 0],
+    initialLayer2Deg: -46,
+    layer2SourceIds: [
+      'l6_top_lintel',
+      'l6_center_plaque',
+      'l6_mid_crossbeam',
+      'l6_lower_beam_left',
+      'l6_lower_beam_right',
+    ],
     realPhotoAsset: guilin06Photo,
     photoCredit: 'Wikimedia Commons · 神樂坂秀吉 (CC0)',
-    hintText: '牌坊讲对称：左右宽窄一样时，多半已经对了。',
-    pieces: LEVEL_6_PIECES,
-  },
-  {
+    hintText: '双层叠影 · 左键拖拽对齐主影石柱，再拖动下方「副影旋轴」（或 Q / E、右键拖拽）令横梁匾额入位',
+    rawPieces: LEVEL_6_PIECES,
+  }),
+  buildLevel({
     id: 7,
     chapter: '第七关',
     title: '榕门系舟',
@@ -1874,17 +2122,17 @@ export const LEVELS: LevelConfig[] = [
     poem: '半壁溪山佳处，树头初日红酣。',
     poemAuthor: '宋 · 黄庭坚《菩萨蛮》',
     description: '唐代桂州古城遗存，斑驳青石城垣托起飞檐城楼，半圆红门临水而立，古榕掩映，当年山谷先生曾系舟于此。',
-    controlMode: 'SINGLE_2DOF',
-    toleranceDeg: 2.0,
-    pieceCount: LEVEL_7_PIECES.length,
-    depthSpread: 4.0,
-    initialEulerDeg: [34, -62, 0],
+    controlMode: 'DUAL_LAYER',
+    difficultyTier: 'LAYERED',
+    initialEulerDeg: [62, -116, 0],
+    initialLayer2Deg: 52,
+    layer2SourceIds: ['l7_gatehouse_roof', 'l7_main_hall', 'l7_gate_arch_lintel'],
     realPhotoAsset: guilin07Photo,
     photoCredit: 'Wikimedia Commons · 沈澄心 (CC0)',
-    hintText: '先认那个半圆拱门——拱心对准，整面墙就归位。',
-    pieces: LEVEL_7_PIECES,
-  },
-  {
+    hintText: '双层叠影 · 先拖拽拼合城垣与古榕主影，再调节「副影旋轴」（或 Q / E、右键拖拽）使城楼拱顶严密重合',
+    rawPieces: LEVEL_7_PIECES,
+  }),
+  buildLevel({
     id: 8,
     chapter: '第八关',
     title: '千年古榕',
@@ -1892,17 +2140,15 @@ export const LEVELS: LevelConfig[] = [
     poem: '千年老干翠如盖，一树成林荫碧溪。',
     poemAuthor: '阳朔田园题咏',
     description: '植于晋代的千年古榕巍然立于金宝河畔，巨伞般的浓荫遮天蔽日、独树成林，四周阳朔奇峰环伺。',
-    controlMode: 'SINGLE_2DOF',
-    toleranceDeg: 2.0,
-    pieceCount: LEVEL_8_PIECES.length,
-    depthSpread: 3.8,
-    initialEulerDeg: [-40, -48, 0],
+    controlMode: 'FULL_3DOF',
+    difficultyTier: 'MASTER',
+    initialEulerDeg: [-72, -124, 62],
     realPhotoAsset: guilin08Photo,
     photoCredit: 'Wikimedia Commons · landagent (CC BY-SA 3.0)',
-    hintText: '榕冠是一整块墨，它的边缘会最先告诉你偏了多少。',
-    pieces: LEVEL_8_PIECES,
-  },
-  {
+    hintText: '宗师三轴 · 全自由度细碎空间挑战！左键旋转水平俯仰，右键拖拽 / Q·E / 下方「面内滚转」拨盘校平倾角',
+    rawPieces: LEVEL_8_PIECES,
+  }),
+  buildLevel({
     id: 9,
     chapter: '第九关',
     title: '王城雄风',
@@ -1910,17 +2156,15 @@ export const LEVELS: LevelConfig[] = [
     poem: '桂林山水甲天下，玉碧罗青意可参。',
     poemAuthor: '南宋 · 王正功《劝驾诗》',
     description: '明代藩王府邸靖江王城巍然踞于独秀峰麓，黄墙灰瓦的承运门重檐高耸、圆拱对称，尽显六百年王城气度。',
-    controlMode: 'SINGLE_2DOF',
-    toleranceDeg: 2.0,
-    pieceCount: LEVEL_9_PIECES.length,
-    depthSpread: 4.0,
-    initialEulerDeg: [42, 54, 0],
+    controlMode: 'FULL_3DOF',
+    difficultyTier: 'MASTER',
+    initialEulerDeg: [80, 128, -82],
     realPhotoAsset: guilin09Photo,
     photoCredit: 'Wikimedia Commons · xiquinhosilva (CC BY 2.0)',
-    hintText: '门楼的垂线要落在中轴，偏一丝都看得出来。',
-    pieces: LEVEL_9_PIECES,
-  },
-  {
+    hintText: '宗师三轴 · 碎片极细且含面内倾角打散，结合左键拖拽与右键 / Q·E / 「面内滚转」细寻对称之姿',
+    rawPieces: LEVEL_9_PIECES,
+  }),
+  buildLevel({
     id: 10,
     chapter: '第十关',
     title: '满月浮桥',
@@ -1928,17 +2172,18 @@ export const LEVELS: LevelConfig[] = [
     poem: '一虹跨碧水，满月落清波。',
     poemAuthor: '遇龙河古桥咏',
     description: '五百年明代单孔石拱桥横卧遇龙河上游，青藤垂拱、翠树合抱，远处阳朔锥峰矗立碧水之上。',
-    controlMode: 'SINGLE_2DOF',
-    toleranceDeg: 2.0,
-    pieceCount: LEVEL_10_PIECES.length,
-    depthSpread: 4.1,
-    initialEulerDeg: [-42, 60, 0],
+    controlMode: 'FULL_3DOF',
+    difficultyTier: 'MASTER',
+    initialEulerDeg: [-86, 144, 114],
     realPhotoAsset: guilin10Photo,
     photoCredit: 'Wikimedia Commons · Rod Waddington (CC BY-SA 2.0)',
-    hintText: '桥拱与水面相接的地方最灵敏，贴着那儿调。',
-    pieces: LEVEL_10_PIECES,
-  },
+    hintText: '宗师三轴 · 终章高密碎石与大幅三轴错位，善用三轴联动（含 Q·E / 面内滚转）让拱影归圆',
+    rawPieces: LEVEL_10_PIECES,
+  }),
 ];
+
+/** The 10 formal Guilin landmark chapters (excluding Prologue Tutorial id=0) */
+export const MAIN_LEVELS: LevelConfig[] = LEVELS.filter((l) => l.id > 0);
 
 /**
  * Runtime custom photo override map.
@@ -1957,4 +2202,3 @@ export function getCustomRealPhotoUrl(levelId: number): string | undefined {
   }
   return LEVELS.find((l) => l.id === levelId)?.realPhotoAsset;
 }
-

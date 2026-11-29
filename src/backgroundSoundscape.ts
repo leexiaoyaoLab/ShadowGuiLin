@@ -98,6 +98,7 @@ const SCENE_PROFILES: Record<SoundscapeSceneId, SceneProfile> = {
 
 export function getSoundscapeSceneForLevel(levelId: number): SoundscapeSceneId {
   switch (levelId) {
+    case 0: // 序章 · 漓江初影
     case 1: // 象鼻山
     case 2: // 兴坪佳境
     case 10: // 遇龙河富里桥
