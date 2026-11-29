@@ -80,6 +80,29 @@ input[type="range"].zen-slider::-moz-range-thumb {
   box-shadow: 0 0 0 1px rgba(216, 195, 153, 0.45);
 }
 
+/* Ink scrollbar for the chapter gallery (the default white bar breaks the paper mood) */
+.ink-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(214, 198, 165, 0.26) transparent;
+}
+
+.ink-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.ink-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ink-scroll::-webkit-scrollbar-thumb {
+  background: rgba(214, 198, 165, 0.24);
+  border-radius: 0;
+}
+
+.ink-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(214, 198, 165, 0.42);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

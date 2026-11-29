@@ -1767,13 +1767,13 @@ export const LEVELS: LevelConfig[] = [
     poemAuthor: '宋 · 蓟北处士《和水月洞韵》',
     description: '漓江与桃花江汇流之处，山形酷似巨象伸鼻汲饮江水，鼻身之间天然拱洞如半轮明月映入碧波。',
     controlMode: 'SINGLE_2DOF',
-    toleranceDeg: 2.0,
+    toleranceDeg: 6.0,
     pieceCount: LEVEL_1_PIECES.length,
     depthSpread: 3.5,
     initialEulerDeg: [36, -50, 0],
     realPhotoAsset: guilin01Photo,
     photoCredit: 'Wikimedia Commons · xiquinhosilva (CC BY 2.0)',
-    hintText: '拖拽旋转石块（或按方向键 / WASD 微调），在宣纸卷轴上寻回象鼻山水月洞与江岸剪影',
+    hintText: '象鼻与水月洞的轮廓最挑剔：先把斜着的那块压低一点。',
     pieces: LEVEL_1_PIECES,
   },
   {
@@ -1791,7 +1791,7 @@ export const LEVELS: LevelConfig[] = [
     initialEulerDeg: [-34, 52, 0],
     realPhotoAsset: guilin02Photo,
     photoCredit: 'Wikimedia Commons · Chinatravelsavvy (CC BY-SA 3.0)',
-    hintText: '拖拽旋转石块（或按方向键 / WASD 微调），在宣纸卷轴上寻回兴坪奇峰、孤柱与漓江舟影',
+    hintText: '峰尖和江岸是两把标尺，先让其中一把咬准。',
     pieces: LEVEL_2_PIECES,
   },
   {
@@ -1809,7 +1809,7 @@ export const LEVELS: LevelConfig[] = [
     initialEulerDeg: [40, -58, 0],
     realPhotoAsset: guilin03Photo,
     photoCredit: 'Wikimedia Commons · landagent (CC BY-SA 3.0)',
-    hintText: '拖拽旋转石块（或按方向键 / WASD 微调），还原九马画山峭壁、奇峰与江面游船剪影',
+    hintText: '峭壁的棱线一直错位时，锁住一根轴再调另一根。',
     pieces: LEVEL_3_PIECES,
   },
   {
@@ -1827,7 +1827,7 @@ export const LEVELS: LevelConfig[] = [
     initialEulerDeg: [-36, -54, 0],
     realPhotoAsset: guilin04Photo,
     photoCredit: 'Wikimedia Commons · xiquinhosilva (CC BY 2.0)',
-    hintText: '拖拽旋转石块（或按方向键 / WASD 微调），让九层日塔与七层月塔的飞檐层影并立杉湖之上',
+    hintText: '双塔的飞檐会替你数数：哪一层重了影，就是偏了。',
     pieces: LEVEL_4_PIECES,
   },
   {
@@ -1845,7 +1845,7 @@ export const LEVELS: LevelConfig[] = [
     initialEulerDeg: [38, 56, 0],
     realPhotoAsset: guilin05Photo,
     photoCredit: 'Wikimedia Commons · 神樂坂秀吉 (CC0)',
-    hintText: '拖拽旋转石块（或按方向键 / WASD 微调），还原古城垣上三层重檐飞阁逍遥楼剪影',
+    hintText: '每层重檐都是一条横线，横线平行了就快成了。',
     pieces: LEVEL_5_PIECES,
   },
   {
@@ -1863,7 +1863,7 @@ export const LEVELS: LevelConfig[] = [
     initialEulerDeg: [-38, 48, 0],
     realPhotoAsset: guilin06Photo,
     photoCredit: 'Wikimedia Commons · 神樂坂秀吉 (CC0)',
-    hintText: '拖拽旋转石块（或按方向键 / WASD 微调），拼接东西巷四柱石牌坊与横梁匾额剪影',
+    hintText: '牌坊讲对称：左右宽窄一样时，多半已经对了。',
     pieces: LEVEL_6_PIECES,
   },
   {
@@ -1881,7 +1881,7 @@ export const LEVELS: LevelConfig[] = [
     initialEulerDeg: [34, -62, 0],
     realPhotoAsset: guilin07Photo,
     photoCredit: 'Wikimedia Commons · 沈澄心 (CC0)',
-    hintText: '拖拽旋转石块（或按方向键 / WASD 微调），寻回古南门城楼飞檐、半圆拱门与古榕剪影',
+    hintText: '先认那个半圆拱门——拱心对准，整面墙就归位。',
     pieces: LEVEL_7_PIECES,
   },
   {
@@ -1899,7 +1899,7 @@ export const LEVELS: LevelConfig[] = [
     initialEulerDeg: [-40, -48, 0],
     realPhotoAsset: guilin08Photo,
     photoCredit: 'Wikimedia Commons · landagent (CC BY-SA 3.0)',
-    hintText: '拖拽旋转石块（或按方向键 / WASD 微调），合拢独树成林的宽阔榕冠与左右阳朔远峰',
+    hintText: '榕冠是一整块墨，它的边缘会最先告诉你偏了多少。',
     pieces: LEVEL_8_PIECES,
   },
   {
@@ -1917,7 +1917,7 @@ export const LEVELS: LevelConfig[] = [
     initialEulerDeg: [42, 54, 0],
     realPhotoAsset: guilin09Photo,
     photoCredit: 'Wikimedia Commons · xiquinhosilva (CC BY 2.0)',
-    hintText: '拖拽旋转石块（或按方向键 / WASD 微调），让靖江王府承运门重檐飞阁与半圆拱门庄严重合',
+    hintText: '门楼的垂线要落在中轴，偏一丝都看得出来。',
     pieces: LEVEL_9_PIECES,
   },
   {
@@ -1935,7 +1935,7 @@ export const LEVELS: LevelConfig[] = [
     initialEulerDeg: [-42, 60, 0],
     realPhotoAsset: guilin10Photo,
     photoCredit: 'Wikimedia Commons · Rod Waddington (CC BY-SA 2.0)',
-    hintText: '拖拽旋转石块（或按方向键 / WASD 微调），在遇龙河畔拼出富里古桥石拱、古树与背后锥峰',
+    hintText: '桥拱与水面相接的地方最灵敏，贴着那儿调。',
     pieces: LEVEL_10_PIECES,
   },
 ];
@@ -1957,3 +1957,4 @@ export function getCustomRealPhotoUrl(levelId: number): string | undefined {
   }
   return LEVELS.find((l) => l.id === levelId)?.realPhotoAsset;
 }
+
