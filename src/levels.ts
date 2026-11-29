@@ -1948,6 +1948,7 @@ interface RawLevelSeed {
   initialEulerDeg: [number, number, number];
   initialLayer2Deg?: number;
   layer2SourceIds?: string[];
+  anchorSourceIds?: string[];
   realPhotoAsset: string;
   photoCredit: string;
   hintText: string;
@@ -1960,7 +1961,8 @@ function buildLevel(seed: RawLevelSeed): LevelConfig {
     seed.id,
     seed.rawPieces,
     seed.difficultyTier,
-    seed.layer2SourceIds
+    seed.layer2SourceIds,
+    seed.anchorSourceIds
   );
 
   return {
@@ -2020,10 +2022,11 @@ export const LEVELS: LevelConfig[] = [
     description: '漓江与桃花江汇流之处，山形酷似巨象伸鼻汲饮江水，鼻身之间天然拱洞如半轮明月映入碧波。',
     controlMode: 'SINGLE_2DOF',
     difficultyTier: 'NOVICE',
-    initialEulerDeg: [48, -72, 0],
+    initialEulerDeg: [44, -66, 0],
+    anchorSourceIds: ['l1_cave_arch'],
     realPhotoAsset: guilin01Photo,
     photoCredit: 'Wikimedia Commons · xiquinhosilva (CC BY 2.0)',
-    hintText: '入门双轴 · 拖拽旋转浮石（方向键 / WASD 微调），令散落碎影在宣纸上归位成画',
+    hintText: '入门双轴 · 拖拽旋转浮石（方向键 / WASD 精细步进），以拱洞弧影为锚点令碎影归位',
     rawPieces: LEVEL_1_PIECES,
   }),
   buildLevel({
@@ -2036,10 +2039,11 @@ export const LEVELS: LevelConfig[] = [
     description: '兴坪黄布倒影处奇峰罗列、石笋擎天，二十元人民币背后的经典山水画卷于江波舟影间徐徐展开。',
     controlMode: 'SINGLE_2DOF',
     difficultyTier: 'NOVICE',
-    initialEulerDeg: [-54, 78, 0],
+    initialEulerDeg: [-49, 71, 0],
+    anchorSourceIds: ['l2_standing_pillar', 'l2_right_peak_apex'],
     realPhotoAsset: guilin02Photo,
     photoCredit: 'Wikimedia Commons · Chinatravelsavvy (CC BY-SA 3.0)',
-    hintText: '入门双轴 · 拖拽旋转浮石（方向键 / WASD 微调），在疏密碎影间寻回群峰与舟影',
+    hintText: '入门双轴 · 拖拽旋转浮石（方向键 / WASD 精细步进），借孤峰石笋与舟影定准群峰',
     rawPieces: LEVEL_2_PIECES,
   }),
   buildLevel({
@@ -2052,10 +2056,11 @@ export const LEVELS: LevelConfig[] = [
     description: '百丈临江绝壁五色斑驳，细观石纹起伏，宛若群骏凌空嘶鸣、腾跃于烟云峭壁与碧波之间。',
     controlMode: 'SINGLE_2DOF',
     difficultyTier: 'ADEPT',
-    initialEulerDeg: [66, -104, 0],
+    initialEulerDeg: [51, -80, 0],
+    anchorSourceIds: ['l3_left_spire'],
     realPhotoAsset: guilin03Photo,
     photoCredit: 'Wikimedia Commons · landagent (CC BY-SA 3.0)',
-    hintText: '进阶细碎 · 碎片已大幅细分且景深拉远，请细辨影群聚散方向，耐心旋石合影',
+    hintText: '进阶细碎 · 景深拉远，可先寻左侧高耸石柱为参照，顺着方向提示旋石合影',
     rawPieces: LEVEL_3_PIECES,
   }),
   buildLevel({
@@ -2068,10 +2073,11 @@ export const LEVELS: LevelConfig[] = [
     description: '杉湖碧波之中，九层铜铸日塔与七层琉璃月塔遥相呼应，晴空丽日下飞檐层叠、塔影双清。',
     controlMode: 'SINGLE_2DOF',
     difficultyTier: 'ADEPT',
-    initialEulerDeg: [-70, -118, 0],
+    initialEulerDeg: [-52, -88, 0],
+    anchorSourceIds: ['l4_sun_base'],
     realPhotoAsset: guilin04Photo,
     photoCredit: 'Wikimedia Commons · xiquinhosilva (CC BY 2.0)',
-    hintText: '进阶细碎 · 飞檐与塔身已打散为多层深浅碎石，先找竖直轴向，再微调俯仰使重檐严丝合缝',
+    hintText: '进阶细碎 · 先对齐塔基与竖直轴线，再轻调俯仰使重檐塔刹严丝合缝',
     rawPieces: LEVEL_4_PIECES,
   }),
   buildLevel({
@@ -2084,10 +2090,11 @@ export const LEVELS: LevelConfig[] = [
     description: '始建于唐武德年间的桂州名楼，三重飞檐高踞古城墙垣之上，颜真卿题匾留韵，气势恢弘典雅。',
     controlMode: 'SINGLE_2DOF',
     difficultyTier: 'ADEPT',
-    initialEulerDeg: [74, 112, 0],
+    initialEulerDeg: [61, 92, 0],
+    anchorSourceIds: ['l5_roof_crown'],
     realPhotoAsset: guilin05Photo,
     photoCredit: 'Wikimedia Commons · 神樂坂秀吉 (CC0)',
-    hintText: '进阶细碎 · 屋檐与城垣碎石纵横错位，可配合「正视卷轴」观察大势后再微调对齐',
+    hintText: '进阶细碎 · 可切至「正视卷轴」看清三重飞檐大势，再微调对齐',
     rawPieces: LEVEL_5_PIECES,
   }),
   buildLevel({
@@ -2100,8 +2107,8 @@ export const LEVELS: LevelConfig[] = [
     description: '明清留存的桂林历史古巷，四柱巍峨的“东西巷”石牌坊矗立街口，穿坊而入满巷皆是古城烟火气。',
     controlMode: 'DUAL_LAYER',
     difficultyTier: 'LAYERED',
-    initialEulerDeg: [-64, 102, 0],
-    initialLayer2Deg: -46,
+    initialEulerDeg: [-62, 100, 0],
+    initialLayer2Deg: -48,
     layer2SourceIds: [
       'l6_top_lintel',
       'l6_center_plaque',
@@ -2109,9 +2116,10 @@ export const LEVELS: LevelConfig[] = [
       'l6_lower_beam_left',
       'l6_lower_beam_right',
     ],
+    anchorSourceIds: ['l6_center_plaque'],
     realPhotoAsset: guilin06Photo,
     photoCredit: 'Wikimedia Commons · 神樂坂秀吉 (CC0)',
-    hintText: '双层叠影 · 左键拖拽对齐主影石柱，再拖动下方「副影旋轴」（或 Q / E、右键拖拽）令横梁匾额入位',
+    hintText: '双层叠影 · 青石为主影（左键拖拽），青铜为副影（下方副影旋轴 / Q·E / 右键拖拽）',
     rawPieces: LEVEL_6_PIECES,
   }),
   buildLevel({
@@ -2124,12 +2132,13 @@ export const LEVELS: LevelConfig[] = [
     description: '唐代桂州古城遗存，斑驳青石城垣托起飞檐城楼，半圆红门临水而立，古榕掩映，当年山谷先生曾系舟于此。',
     controlMode: 'DUAL_LAYER',
     difficultyTier: 'LAYERED',
-    initialEulerDeg: [62, -116, 0],
+    initialEulerDeg: [59, -110, 0],
     initialLayer2Deg: 52,
     layer2SourceIds: ['l7_gatehouse_roof', 'l7_main_hall', 'l7_gate_arch_lintel'],
+    anchorSourceIds: ['l7_gatehouse_roof'],
     realPhotoAsset: guilin07Photo,
     photoCredit: 'Wikimedia Commons · 沈澄心 (CC0)',
-    hintText: '双层叠影 · 先拖拽拼合城垣与古榕主影，再调节「副影旋轴」（或 Q / E、右键拖拽）使城楼拱顶严密重合',
+    hintText: '双层叠影 · 先合青石城垣主影，再旋青铜城楼副影（Q / E 或滑杆）使拱顶重合',
     rawPieces: LEVEL_7_PIECES,
   }),
   buildLevel({
@@ -2142,10 +2151,11 @@ export const LEVELS: LevelConfig[] = [
     description: '植于晋代的千年古榕巍然立于金宝河畔，巨伞般的浓荫遮天蔽日、独树成林，四周阳朔奇峰环伺。',
     controlMode: 'FULL_3DOF',
     difficultyTier: 'MASTER',
-    initialEulerDeg: [-72, -124, 62],
+    initialEulerDeg: [8, -111, 66],
+    anchorSourceIds: ['l8_banyan_left_spire'],
     realPhotoAsset: guilin08Photo,
     photoCredit: 'Wikimedia Commons · landagent (CC BY-SA 3.0)',
-    hintText: '宗师三轴 · 全自由度细碎空间挑战！左键旋转水平俯仰，右键拖拽 / Q·E / 下方「面内滚转」拨盘校平倾角',
+    hintText: '宗师三轴 · 左键旋水平俯仰，右键拖拽 / Q·E / 下方面内滚转拨轮校平倾角',
     rawPieces: LEVEL_8_PIECES,
   }),
   buildLevel({
@@ -2158,10 +2168,11 @@ export const LEVELS: LevelConfig[] = [
     description: '明代藩王府邸靖江王城巍然踞于独秀峰麓，黄墙灰瓦的承运门重檐高耸、圆拱对称，尽显六百年王城气度。',
     controlMode: 'FULL_3DOF',
     difficultyTier: 'MASTER',
-    initialEulerDeg: [80, 128, -82],
+    initialEulerDeg: [70, 153, 45],
+    anchorSourceIds: ['l9_top_grand_roof'],
     realPhotoAsset: guilin09Photo,
     photoCredit: 'Wikimedia Commons · xiquinhosilva (CC BY 2.0)',
-    hintText: '宗师三轴 · 碎片极细且含面内倾角打散，结合左键拖拽与右键 / Q·E / 「面内滚转」细寻对称之姿',
+    hintText: '宗师三轴 · 先借顶部重檐校平面内倾角（Q·E / 滚转拨轮），再合圆拱对称之姿',
     rawPieces: LEVEL_9_PIECES,
   }),
   buildLevel({
@@ -2174,10 +2185,11 @@ export const LEVELS: LevelConfig[] = [
     description: '五百年明代单孔石拱桥横卧遇龙河上游，青藤垂拱、翠树合抱，远处阳朔锥峰矗立碧水之上。',
     controlMode: 'FULL_3DOF',
     difficultyTier: 'MASTER',
-    initialEulerDeg: [-86, 144, 114],
+    initialEulerDeg: [-77, 174, -57],
+    anchorSourceIds: ['l10_bridge_arch_crown'],
     realPhotoAsset: guilin10Photo,
     photoCredit: 'Wikimedia Commons · Rod Waddington (CC BY-SA 2.0)',
-    hintText: '宗师三轴 · 终章高密碎石与大幅三轴错位，善用三轴联动（含 Q·E / 面内滚转）让拱影归圆',
+    hintText: '宗师三轴 · 终章挑战，以石桥拱冠为心，三轴联动令满月拱影归圆',
     rawPieces: LEVEL_10_PIECES,
   }),
 ];

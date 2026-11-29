@@ -21,10 +21,20 @@ export type GamePhase = 'INTRO' | 'PLAYING' | 'SNAPPING' | 'REVEAL' | 'POSTCARD'
 export type ScrollRevealMode = 'photo' | 'silhouette';
 export type CameraViewMode = 'stage' | 'scroll';
 
+export type CueAxis =
+  | 'yaw-'
+  | 'yaw+'
+  | 'pitch-'
+  | 'pitch+'
+  | 'roll-'
+  | 'roll+'
+  | 'layer2-'
+  | 'layer2+';
+
 export interface EngineHudSnapshot {
   levelId: number;
   phase: GamePhase;
-  /** 0..1 proximity resonance (rises smoothly when error < 22 deg) */
+  /** 0..1 proximity resonance (rises smoothly when error < 45 deg) */
   proximity: number;
   /** Peaks alignment proximity 0..1 */
   peaksAligned: boolean;
@@ -38,6 +48,14 @@ export interface EngineHudSnapshot {
   elapsedSeconds: number;
   /** Number of hints used on current run */
   hintsUsed: number;
+  /** Remaining hint quota on current run */
+  hintsRemaining: number;
+  /** Coarse-search directional cue; null once inside the fine-tuning zone */
+  cueAxis: CueAxis | null;
+  /** Short ephemeral notice when hint is returned or exhausted */
+  hintNotice: string | null;
+  /** True while the player is actively dragging the 3D canvas */
+  isDragging: boolean;
   /** Earned stars 1..3 when solved */
   stars: number;
   /** Whether hint outline is currently glowing */
@@ -83,6 +101,18 @@ const LOCK_GATES: Record<DifficultyTier, { maxAngleDeg: number; maxShadowUvErr: 
   LAYERED: { maxAngleDeg: 20, maxShadowUvErr: 0.024 },
   MASTER: { maxAngleDeg: 18, maxShadowUvErr: 0.022 },
 };
+
+/** Per-run "灵犀" quota: the prologue teaches freely, formal chapters stay scarce. */
+const HINT_QUOTA: Record<DifficultyTier, number> = {
+  TUTORIAL: 5,
+  NOVICE: 3,
+  ADEPT: 3,
+  LAYERED: 3,
+  MASTER: 3,
+};
+
+/** Progress readout saturates at this error, so coarse search still shows a gradient. */
+const PROXIMITY_FULL_ERR_DEG = 45;
 
 const SCROLL_W = 8.4;
 const SCROLL_H = 5.25;
@@ -215,6 +245,9 @@ export class ShadowPuzzleEngine {
   private lightTiltY = 0;
   private lastRollSliderDeg = 0;
   private userMoved = false;
+  private forgivingTolerance = false;
+  private hintNotice: string | null = null;
+  private hintNoticeTimer = 0;
 
   // Camera state (wide museum tableau vs unobstructed frontal scroll focus)
   private camZoom = 0;
@@ -237,7 +270,8 @@ export class ShadowPuzzleEngine {
   private lastPinchDist = 0;
   private lastTwoFingerAngle = 0;
   private lastTwoFingerY = 0;
-  private keysDown = new Set<string>();
+  private keysDown = new Map<string, number>();
+  private shiftHeld = false;
 
   // Pre-allocated math temporaries (Zero GC in render loop)
   private readonly _dqX = new THREE.Quaternion();
@@ -280,6 +314,10 @@ export class ShadowPuzzleEngine {
         rollDeg: 0,
         elapsedSeconds: 0,
         hintsUsed: 0,
+        hintsRemaining: 0,
+        cueAxis: null,
+        hintNotice: null,
+        isDragging: false,
         stars: 3,
         hintActive: false,
         revealStage: 'silhouette',
@@ -1105,6 +1143,9 @@ export class ShadowPuzzleEngine {
     this.hintTimer = 0;
     this.hintNudgeActive = false;
     this.hintNudgeElapsed = 0;
+    this.hintNotice = null;
+    this.hintNoticeTimer = 0;
+    this.keysDown.clear();
     this.elapsedSeconds = 0;
     this.hintsUsed = 0;
     this.userMoved = false;
@@ -1266,8 +1307,39 @@ export class ShadowPuzzleEngine {
     this.userMoved = false;
     this.hintNudgeActive = false;
     this.hintTimer = 0;
+    this.hintNotice = null;
+    this.hintNoticeTimer = 0;
+    this.keysDown.clear();
     this.phase = 'PLAYING';
     this.setFragmentsAppearance(1.0, 0.0, 0.0);
+    this.emitHudSnapshot(true);
+  }
+
+  private getEffectiveToleranceDeg(): number {
+    return this.currentLevel.toleranceDeg + (this.forgivingTolerance ? 1.5 : 0);
+  }
+
+  public setForgivingTolerance(enabled: boolean): void {
+    this.forgivingTolerance = enabled;
+    this.emitHudSnapshot(true);
+  }
+
+  public skipRevealToPostcard(): void {
+    if (this.phase !== 'REVEAL' && this.phase !== 'SNAPPING') return;
+    this.currentQuat.copy(IDENTITY_QUAT);
+    this.sculptureGroup.quaternion.copy(IDENTITY_QUAT);
+    if (this.currentLevel.controlMode === 'DUAL_LAYER') {
+      this.layer2Deg = 0;
+      this.applyLayer2Transform();
+    }
+    this.lockedShadowMaterial.uniforms.uOpacity.value = 0;
+    this.revealMaterial.uniforms.uProgress.value = 1.0;
+    this.revealMaterial.uniforms.uProximityGlow.value = 1.0;
+    this.phase = 'POSTCARD';
+    this.phaseTime = 0;
+    this.scrollRevealMode = 'photo';
+    this.postcardBlend = 1.0;
+    this.setFragmentsAppearance(0, 0.5, 1.0);
     this.emitHudSnapshot(true);
   }
 
@@ -1283,10 +1355,28 @@ export class ShadowPuzzleEngine {
     }
     if (this.phase !== 'PLAYING' || this.hintNudgeActive) return;
 
+    const quota = HINT_QUOTA[this.currentLevel.difficultyTier];
+    if (this.hintsUsed >= quota) {
+      this.hintNotice = '灵犀已尽 · 请自行寻影';
+      this.hintNoticeTimer = 2.2;
+      this.emitHudSnapshot(true);
+      return;
+    }
+
     const { combinedErrDeg } = this.getEffectiveErrors();
-    if (combinedErrDeg <= this.currentLevel.toleranceDeg + 0.4) return;
+    const effectiveTol = this.getEffectiveToleranceDeg();
+    // Inside the fine-tuning zone the hint does nothing and costs nothing: the last stretch
+    // must always be the player's own.
+    if (combinedErrDeg <= effectiveTol + 1.2) {
+      this.hintNotice = '已近在咫尺 · 请自行微调（未扣次数）';
+      this.hintNoticeTimer = 2.4;
+      this.emitHudSnapshot(true);
+      return;
+    }
 
     this.hintsUsed += 1;
+    this.hintNotice = null;
+    this.hintNoticeTimer = 0;
     this.userMoved = true;
     this.velX = 0;
     this.velY = 0;
@@ -1299,9 +1389,15 @@ export class ShadowPuzzleEngine {
       const wrappedYaw = Math.atan2(Math.sin(this.yaw2D), Math.cos(this.yaw2D));
       this.yaw2D = wrappedYaw;
       this.hintStartYaw = wrappedYaw;
-      this.hintTargetYaw = wrappedYaw * keepRatio;
       this.hintStartPitch = this.pitch2D;
-      this.hintTargetPitch = this.pitch2D * keepRatio;
+      // Only correct the dominant axis so the two axes stay readable and never collapse at once
+      if (Math.abs(wrappedYaw) >= Math.abs(this.pitch2D)) {
+        this.hintTargetYaw = wrappedYaw * keepRatio;
+        this.hintTargetPitch = this.pitch2D;
+      } else {
+        this.hintTargetYaw = wrappedYaw;
+        this.hintTargetPitch = this.pitch2D * keepRatio;
+      }
     } else {
       this.hintStartQuat.copy(this.currentQuat);
       this.hintTargetQuat.copy(this.currentQuat).slerp(IDENTITY_QUAT, 1 - keepRatio);
@@ -1454,6 +1550,10 @@ export class ShadowPuzzleEngine {
 
   private onPointerDown = (e: PointerEvent): void => {
     this.audio.unlock();
+    if (this.phase === 'REVEAL' && this.phaseTime >= 0.25) {
+      this.skipRevealToPostcard();
+      return;
+    }
     if (this.phase === 'SNAPPING' || this.phase === 'REVEAL' || this.phase === 'POSTCARD') return;
     if (this.phase === 'INTRO') {
       this.skipIntroToPlaying();
@@ -1466,6 +1566,7 @@ export class ShadowPuzzleEngine {
       this.isSecondaryDrag = e.button === 2 || e.shiftKey;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
+      this.emitHudSnapshot(true);
     } else if (this.activePointers.size === 2) {
       const pts = Array.from(this.activePointers.values());
       this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
@@ -1553,8 +1654,10 @@ export class ShadowPuzzleEngine {
   private onPointerUp = (e: PointerEvent): void => {
     this.activePointers.delete(e.pointerId);
     if (this.activePointers.size === 0) {
+      const wasDragging = this.isDragging;
       this.isDragging = false;
       this.isSecondaryDrag = false;
+      if (wasDragging) this.emitHudSnapshot(true);
     } else if (this.activePointers.size === 1) {
       const remaining = Array.from(this.activePointers.values())[0];
       this.lastPointerX = remaining.x;
@@ -1570,6 +1673,7 @@ export class ShadowPuzzleEngine {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    this.shiftHeld = e.shiftKey;
     const code = e.code;
 
     if (code === 'KeyR') {
@@ -1582,6 +1686,10 @@ export class ShadowPuzzleEngine {
     }
     if (code === 'Space') {
       e.preventDefault();
+      if (this.phase === 'REVEAL' && this.phaseTime >= 0.25) {
+        this.skipRevealToPostcard();
+        return;
+      }
       this.triggerHint();
       return;
     }
@@ -1594,11 +1702,36 @@ export class ShadowPuzzleEngine {
       e.preventDefault();
       this.audio.unlock();
       if (this.phase === 'INTRO') this.skipIntroToPlaying();
-      this.keysDown.add(code);
+      if (this.phase !== 'PLAYING') return;
+
+      // Immediate crisp single-tap precision step (0.45° normal, 1.5° with Shift)
+      if (!this.keysDown.has(code)) {
+        this.keysDown.set(code, performance.now());
+        const stepRad = THREE.MathUtils.degToRad(e.shiftKey ? 1.5 : 0.45);
+        const stepAuxDeg = e.shiftKey ? 3.0 : 1.0;
+        if (code === 'ArrowLeft' || code === 'KeyA') this.applyPrimaryRotationDelta(-stepRad, 0);
+        else if (code === 'ArrowRight' || code === 'KeyD') this.applyPrimaryRotationDelta(stepRad, 0);
+        else if (code === 'ArrowUp' || code === 'KeyW') this.applyPrimaryRotationDelta(0, -stepRad);
+        else if (code === 'ArrowDown' || code === 'KeyS') this.applyPrimaryRotationDelta(0, stepRad);
+        else if (code === 'KeyQ' || code === 'KeyE') {
+          const dir = code === 'KeyQ' ? -1 : 1;
+          this.userMoved = true;
+          if (this.currentLevel.controlMode === 'DUAL_LAYER') {
+            this.layer2Deg = THREE.MathUtils.clamp(this.layer2Deg + dir * stepAuxDeg, -70, 70);
+            this.applyLayer2Transform();
+          } else if (this.currentLevel.controlMode === 'FULL_3DOF') {
+            this._dqZ.setFromAxisAngle(AXIS_Z, dir * THREE.MathUtils.degToRad(stepAuxDeg));
+            this.currentQuat.premultiply(this._dqZ).normalize();
+            this.sculptureGroup.quaternion.copy(this.currentQuat);
+          }
+        }
+        this.emitHudSnapshot(true);
+      }
     }
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {
+    this.shiftHeld = e.shiftKey;
     this.keysDown.delete(e.code);
   };
 
@@ -1760,6 +1893,14 @@ export class ShadowPuzzleEngine {
       this.hintTimer = Math.max(0, this.hintTimer - dt);
     }
 
+    if (this.hintNoticeTimer > 0) {
+      this.hintNoticeTimer = Math.max(0, this.hintNoticeTimer - dt);
+      if (this.hintNoticeTimer === 0 && this.hintNotice) {
+        this.hintNotice = null;
+        this.emitHudSnapshot(true);
+      }
+    }
+
     // Return gentle secondary light tilt smoothly toward optical axis when released
     if (!this.isSecondaryDrag && Math.abs(this.lightTiltY) > 0.001) {
       this.lightTiltY = THREE.MathUtils.damp(this.lightTiltY, 0, 5.5, dt);
@@ -1793,25 +1934,34 @@ export class ShadowPuzzleEngine {
         this.emitHudSnapshot(true);
       }
     } else if (this.phase === 'PLAYING') {
-      this.elapsedSeconds += dt;
+      // Only tick the level timer once the player actually starts interacting
+      if (this.userMoved) {
+        this.elapsedSeconds += dt;
+      }
 
-      // 1. Keyboard precision fine-tuning (WASD / Arrow keys / Q-E)
-      const keyRotSpeed = 0.72 * dt; // Precision low speed for final 5° alignment
+      // 1. Keyboard precision hold-glide (single tap steps in onKeyDown; hold > 240ms glides smoothly)
+      const holdThresholdMs = 240;
+      const keyDegPerSec = this.shiftHeld ? 26 : 10;
+      const keyRotSpeed = THREE.MathUtils.degToRad(keyDegPerSec) * dt;
+      const isHeld = (code: string) => {
+        const downAt = this.keysDown.get(code);
+        return downAt !== undefined && now - downAt >= holdThresholdMs;
+      };
       let ky = 0;
       let kx = 0;
-      if (this.keysDown.has('ArrowLeft') || this.keysDown.has('KeyA')) ky -= keyRotSpeed;
-      if (this.keysDown.has('ArrowRight') || this.keysDown.has('KeyD')) ky += keyRotSpeed;
-      if (this.keysDown.has('ArrowUp') || this.keysDown.has('KeyW')) kx -= keyRotSpeed;
-      if (this.keysDown.has('ArrowDown') || this.keysDown.has('KeyS')) kx += keyRotSpeed;
+      if (isHeld('ArrowLeft') || isHeld('KeyA')) ky -= keyRotSpeed;
+      if (isHeld('ArrowRight') || isHeld('KeyD')) ky += keyRotSpeed;
+      if (isHeld('ArrowUp') || isHeld('KeyW')) kx -= keyRotSpeed;
+      if (isHeld('ArrowDown') || isHeld('KeyS')) kx += keyRotSpeed;
       if (ky !== 0 || kx !== 0) {
         this.applyPrimaryRotationDelta(ky, kx);
       }
 
-      if (this.keysDown.has('KeyQ') || this.keysDown.has('KeyE')) {
-        const dir = this.keysDown.has('KeyQ') ? -1 : 1;
+      if (isHeld('KeyQ') || isHeld('KeyE')) {
+        const dir = isHeld('KeyQ') ? -1 : 1;
         this.userMoved = true;
         if (this.currentLevel.controlMode === 'DUAL_LAYER') {
-          this.layer2Deg = THREE.MathUtils.clamp(this.layer2Deg + dir * 32 * dt, -70, 70);
+          this.layer2Deg = THREE.MathUtils.clamp(this.layer2Deg + dir * (this.shiftHeld ? 30 : 14) * dt, -70, 70);
           this.applyLayer2Transform();
         } else if (this.currentLevel.controlMode === 'FULL_3DOF') {
           this._dqZ.setFromAxisAngle(AXIS_Z, dir * keyRotSpeed);
@@ -1845,7 +1995,7 @@ export class ShadowPuzzleEngine {
       // 4. Effective error & progressive feedback (respecting already-locked layers)
       const { combinedErrDeg } = this.getEffectiveErrors();
       const allLocked = this.fragments.length > 0 && this.lockedCount >= this.fragments.length;
-      proximity = allLocked ? 1 : THREE.MathUtils.clamp(1 - combinedErrDeg / 22.0, 0, 1);
+      proximity = allLocked ? 1 : THREE.MathUtils.clamp(1 - combinedErrDeg / PROXIMITY_FULL_ERR_DEG, 0, 1);
 
       this.revealMaterial.uniforms.uProximityGlow.value = THREE.MathUtils.damp(
         this.revealMaterial.uniforms.uProximityGlow.value,
@@ -1878,10 +2028,16 @@ export class ShadowPuzzleEngine {
       );
       this.audio.updatePlaying(angularSpeed, proximity);
 
-      // 5. Alignment Snap Trigger (all fragments locked OR remaining Δθ <= toleranceDeg)
-      if (allLocked || combinedErrDeg <= this.currentLevel.toleranceDeg) {
+      // 5. Alignment Snap Trigger
+      // Angle tolerance is the primary gate. "All fragments locked" only counts as a shortcut
+      // while the sculpture is already within 2× tolerance, so a coarse 10° pose can never win.
+      const effectiveTol = this.getEffectiveToleranceDeg();
+      const withinTolerance = combinedErrDeg <= effectiveTol;
+      const lockedNearTolerance = allLocked && combinedErrDeg <= effectiveTol * 2;
+      if (withinTolerance || lockedNearTolerance) {
         this.holdAlignedTime += dt;
-        if (allLocked || !this.isDragging || this.holdAlignedTime >= 0.35) {
+        const settled = !this.isDragging || this.holdAlignedTime >= 0.35;
+        if (withinTolerance ? settled : this.holdAlignedTime >= 0.35) {
           this.phase = 'SNAPPING';
           this.phaseTime = 0;
           this.snapStartQuat.copy(this.currentQuat);
@@ -1992,8 +2148,10 @@ export class ShadowPuzzleEngine {
   }
 
   private computeStars(): number {
-    if (this.hintsUsed === 0 && this.elapsedSeconds <= this.currentLevel.star3Sec) return 3;
-    if (this.hintsUsed <= 1 && this.elapsedSeconds <= this.currentLevel.star2Sec) return 2;
+    // Stars measure speed only. Using 灵犀 is tracked separately by the "无提示通关" badge,
+    // so a fast solve with hints still earns 3★.
+    if (this.elapsedSeconds <= this.currentLevel.star3Sec) return 3;
+    if (this.elapsedSeconds <= this.currentLevel.star2Sec) return 2;
     return 1;
   }
 
@@ -2001,12 +2159,41 @@ export class ShadowPuzzleEngine {
     const { peaksErrDeg, layer2ErrDeg, combinedErrDeg } = this.getEffectiveErrors();
     const allLocked = this.fragments.length > 0 && this.lockedCount >= this.fragments.length;
     const proximity =
-      this.phase === 'SNAPPING' || this.phase === 'REVEAL' || this.phase === 'POSTCARD' || allLocked
+      this.phase === 'SNAPPING' || this.phase === 'REVEAL' || this.phase === 'POSTCARD'
         ? 1
-        : THREE.MathUtils.clamp(1 - combinedErrDeg / 22.0, 0, 1);
+        : THREE.MathUtils.clamp(1 - combinedErrDeg / PROXIMITY_FULL_ERR_DEG, 0, 1);
 
     this._euler.setFromQuaternion(this.currentQuat, 'YXZ');
     const rollDeg = Math.round(THREE.MathUtils.radToDeg(this._euler.z));
+    const effectiveTol = this.getEffectiveToleranceDeg();
+
+    // Coarse-search cue: only while the shadow is still far from the target, and only for the
+    // dominant axis (including Layer 2 & 3DOF Roll when they dominate).
+    let cueAxis: EngineHudSnapshot['cueAxis'] = null;
+    if (
+      (this.phase === 'PLAYING' || this.phase === 'INTRO') &&
+      combinedErrDeg > effectiveTol * 2
+    ) {
+      if (
+        this.currentLevel.controlMode === 'DUAL_LAYER' &&
+        layer2ErrDeg > Math.max(peaksErrDeg, effectiveTol * 2)
+      ) {
+        cueAxis = this.layer2Deg > 0 ? 'layer2-' : 'layer2+';
+      } else {
+        const absYaw = Math.abs(this._euler.y);
+        const absPitch = Math.abs(this._euler.x);
+        const absRoll =
+          this.currentLevel.controlMode === 'FULL_3DOF' ? Math.abs(this._euler.z) : 0;
+
+        if (absRoll >= absYaw && absRoll >= absPitch && absRoll > THREE.MathUtils.degToRad(effectiveTol * 2)) {
+          cueAxis = this._euler.z > 0 ? 'roll-' : 'roll+';
+        } else if (absYaw >= absPitch) {
+          cueAxis = this._euler.y > 0 ? 'yaw-' : 'yaw+';
+        } else {
+          cueAxis = this._euler.x > 0 ? 'pitch-' : 'pitch+';
+        }
+      }
+    }
 
     if (force) {
       this.lastHudEmit = performance.now();
@@ -2023,12 +2210,16 @@ export class ShadowPuzzleEngine {
       levelId: this.currentLevel.id,
       phase: this.phase,
       proximity,
-      peaksAligned: peaksErrDeg <= this.currentLevel.toleranceDeg,
-      layer2Aligned: layer2ErrDeg <= this.currentLevel.toleranceDeg,
+      peaksAligned: peaksErrDeg <= effectiveTol,
+      layer2Aligned: layer2ErrDeg <= effectiveTol,
       layer2Deg: Math.round(this.layer2Deg),
       rollDeg,
       elapsedSeconds: this.elapsedSeconds,
       hintsUsed: this.hintsUsed,
+      hintsRemaining: Math.max(0, HINT_QUOTA[this.currentLevel.difficultyTier] - this.hintsUsed),
+      cueAxis,
+      hintNotice: this.hintNotice,
+      isDragging: this.isDragging,
       stars: this.stars,
       hintActive: this.hintTimer > 0,
       revealStage,

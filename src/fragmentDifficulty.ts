@@ -452,6 +452,7 @@ interface WorkingShard {
   thickness: number;
   bevelSize: number;
   isLayer2: boolean;
+  isAnchor: boolean;
   points: Vec2[];
   splitDepth: number;
 }
@@ -459,14 +460,15 @@ interface WorkingShard {
 /**
  * Deterministically fractures a level's exact silhouette polygons into finely sized,
  * sliver-free, depth-dispersed 3D puzzle shards according to its DifficultyTier.
- * Guarantees exact 1:1 shadow alignment at Identity rotation while eliminating huge
- * recognizable landmark pieces during scrambled gameplay.
+ * Preserves designated landmark anchor pieces (max 1 gentle split) so players always
+ * have recognizable visual footholds even on high-difficulty stages.
  */
 export function fractureLevelPieces(
   levelId: number,
   sourcePieces: SilhouettePieceDef[],
   tier: DifficultyTier,
-  layer2SourceIds?: string[]
+  layer2SourceIds?: string[],
+  anchorSourceIds?: string[]
 ): FracturedLevelResult {
   const spec = DIFFICULTY_SPECS[tier];
   const rand = mulberry32(9300 + levelId * 389 + spec.rank * 71);
@@ -485,6 +487,8 @@ export function fractureLevelPieces(
   }
 
   const layer2Set = new Set(layer2SourceIds ?? []);
+  const anchorSet = new Set(anchorSourceIds ?? []);
+  const isDualLayer = layer2Set.size > 0;
 
   // Seed working pool with cleaned source polygons
   const pool: WorkingShard[] = [];
@@ -497,14 +501,15 @@ export function fractureLevelPieces(
       thickness: src.thickness,
       bevelSize: src.bevelSize ?? 0.008,
       isLayer2: layer2Set.has(src.id),
+      isAnchor: anchorSet.has(src.id),
       points: clean,
       splitDepth: 0,
     });
   }
 
   // Unified Largest-First Priority Fracture Loop:
-  // Always breaks the largest / most recognizable landmark pieces FIRST (huge arches, wide roofs,
-  // tall cliffs) until every shard fits within the tier's size budget or reaches targetMaxShards!
+  // Breaks large non-anchor regions first while protecting signature landmark anchor pieces
+  // so every level retains readable silhouette clues rather than turning into pure noise.
   const finalized: WorkingShard[] = pool.slice();
   let safety = 120;
 
@@ -515,7 +520,8 @@ export function fractureLevelPieces(
 
     for (let i = 0; i < finalized.length; i++) {
       const item = finalized[i];
-      if (item.splitDepth >= 6) continue;
+      const maxDepth = item.isAnchor ? 1 : 6;
+      if (item.splitDepth >= maxDepth) continue;
       const area = Math.abs(signedArea(item.points));
       if (area < spec.minShardArea * 2.0) continue;
       const b = getBounds(item.points);
@@ -523,18 +529,19 @@ export function fractureLevelPieces(
       const areaRatio = area / spec.maxShardArea;
       const maxRatio = Math.max(spanRatio, areaRatio);
 
-      if (maxRatio > 1.0) {
+      if (maxRatio > 1.0 && !item.isAnchor) {
         anyOversized = true;
       }
-      // Prioritize oversized shapes with largest visual footprint first
-      const score = maxRatio * 1.4 + area * 12;
+      // Prioritize oversized non-anchor shapes first; anchor pieces only split if huge
+      const anchorWeight = item.isAnchor ? 0.35 : 1.0;
+      const score = (maxRatio * 1.4 + area * 12) * anchorWeight;
       if (score > bestScore) {
         bestScore = score;
         bestIdx = i;
       }
     }
 
-    // Stop once all shards are under size/area caps AND we met targetMinShards
+    // Stop once all non-anchor shards are under size/area caps AND we met targetMinShards
     if (bestIdx === -1 || (!anyOversized && finalized.length >= spec.targetMinShards)) {
       break;
     }
@@ -568,14 +575,20 @@ export function fractureLevelPieces(
       Number(y.toFixed(4)),
     ]);
     const thicknessJitter = 0.84 + rand() * 0.34;
-    const material: 'slate' | 'bronze' =
-      item.material === 'bronze'
-        ? rand() < 0.78
-          ? 'bronze'
-          : 'slate'
-        : rand() < 0.14
-          ? 'bronze'
-          : 'slate';
+    // On dual-layer levels, distinguish Layer 2 visually with warm antique bronze vs Layer 1 karst slate
+    const material: 'slate' | 'bronze' = isDualLayer
+      ? item.isLayer2
+        ? 'bronze'
+        : 'slate'
+      : item.isAnchor
+        ? 'bronze'
+        : item.material === 'bronze'
+          ? rand() < 0.78
+            ? 'bronze'
+            : 'slate'
+          : rand() < 0.14
+            ? 'bronze'
+            : 'slate';
 
     const def: SilhouettePieceDef = {
       id: `${item.srcId}_s${count}`,
