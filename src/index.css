@@ -28,6 +28,11 @@
   font-family: var(--font-serif-cn);
 }
 
+.font-display-serif {
+  font-family: "Cormorant Garamond", var(--font-serif-cn);
+  font-variant-numeric: tabular-nums;
+}
+
 .font-mono-num {
   font-family: var(--font-mono-num);
   font-variant-numeric: tabular-nums;

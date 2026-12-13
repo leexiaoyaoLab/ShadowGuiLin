@@ -1,29 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
   BookOpen,
   Check,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
   Columns2,
   Compass,
   Download,
   Eye,
   GraduationCap,
-  ImagePlus,
-  Lock,
   RotateCcw,
-  Settings,
   SlidersHorizontal,
-  Sparkles,
   Volume2,
   VolumeX,
   X,
   Zap,
 } from 'lucide-react';
 import { BackgroundSoundscapeManager } from './backgroundSoundscape';
-import { DifficultyTier, LevelConfig, LEVELS, MAIN_LEVELS } from './levels';
+import { DifficultyTier, LEVELS, MAIN_LEVELS } from './levels';
 import {
   createProceduralGuilinCanvas,
   createStyledSilhouetteCanvas,
@@ -31,77 +24,9 @@ import {
 } from './proceduralArt';
 import { EngineHudSnapshot, ScrollRevealMode, ShadowPuzzleEngine } from './shadowPuzzleEngine';
 
-const CHAPTER_NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 const LEGACY_STORAGE_KEY = 'shadow_of_guilin_progress_v1';
 const STORAGE_KEY_V2 = 'shadow_of_guilin_progress_v2';
 const TUTORIAL_DONE_KEY = 'shadow_of_guilin_tutorial_done_v1';
-const LAST_LEVEL_KEY = 'shadow_of_guilin_last_level_v1';
-const SETTINGS_KEY = 'shadow_of_guilin_settings_v1';
-const SEEN_MECHANICS_KEY = 'shadow_of_guilin_seen_mechanics_v1';
-
-interface UserSettings {
-  zenMode: boolean;
-  forgivingTolerance: boolean;
-}
-
-function loadSettings(): UserSettings {
-  try {
-    const raw = window.localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { zenMode: false, forgivingTolerance: false };
-    const parsed = JSON.parse(raw) as Partial<UserSettings>;
-    return {
-      zenMode: Boolean(parsed.zenMode),
-      forgivingTolerance: Boolean(parsed.forgivingTolerance),
-    };
-  } catch {
-    return { zenMode: false, forgivingTolerance: false };
-  }
-}
-
-function saveSettings(next: UserSettings): void {
-  try {
-    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-function loadLastLevelId(tutorialCompleted: boolean): number {
-  try {
-    const raw = window.localStorage.getItem(LAST_LEVEL_KEY);
-    if (raw != null) {
-      const id = Number(raw);
-      if (Number.isFinite(id) && LEVELS.some((l) => l.id === id)) {
-        return id;
-      }
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  return tutorialCompleted ? 1 : 0;
-}
-
-function loadSeenMechanics(): Record<string, boolean> {
-  try {
-    const raw = window.localStorage.getItem(SEEN_MECHANICS_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
-  } catch {
-    return {};
-  }
-}
-
-function buildSilhouetteSvgPath(level: LevelConfig): string {
-  return level.silhouettePieces
-    .map((p) => {
-      if (p.points.length < 3) return '';
-      return (
-        p.points
-          .map(([u, v], i) => `${i === 0 ? 'M' : 'L'}${(u * 160).toFixed(1)} ${((1 - v) * 100).toFixed(1)}`)
-          .join(' ') + ' Z'
-      );
-    })
-    .join(' ');
-}
 
 function isTutorialCompleted(): boolean {
   try {
@@ -119,18 +44,28 @@ function markTutorialCompleted(): void {
   }
 }
 
-function getDifficultyBadgeClass(tier: DifficultyTier): string {
+function formatChapterIndex(levelId: number): string {
+  if (levelId === 0) return '序';
+  return String(levelId).padStart(2, '0');
+}
+
+function getShortLandmarkName(location: string): string {
+  const parts = location.split('·').map((s) => s.trim());
+  return parts[parts.length - 1] || location;
+}
+
+function getDifficultyAccentText(tier: DifficultyTier): string {
   switch (tier) {
     case 'TUTORIAL':
-      return 'border-[#8ec5d6]/45 bg-[#12252d] text-[#b4e3f2]';
+      return 'text-[#a8d8e6]';
     case 'NOVICE':
-      return 'border-[#68b3a2]/40 bg-[#132624] text-[#9ed4c8]';
+      return 'text-[#9bd0c2]';
     case 'ADEPT':
-      return 'border-[#c9a35b]/40 bg-[#251f14] text-[#e2c68a]';
+      return 'text-[#e5c57b]';
     case 'LAYERED':
-      return 'border-[#d0884a]/45 bg-[#2a1d13] text-[#ecc092]';
+      return 'text-[#e8b482]';
     case 'MASTER':
-      return 'border-[#c86255]/45 bg-[#2a1715] text-[#eba69c]';
+      return 'text-[#e39c90]';
   }
 }
 
@@ -170,7 +105,6 @@ function loadSavedProgress(): Record<number, LevelProgressRecord> {
       return out;
     }
 
-    // Migrate legacy star-only progress gracefully
     const rawLegacy = window.localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!rawLegacy) return {};
     const parsedLegacy = JSON.parse(rawLegacy) as Record<string, number>;
@@ -193,14 +127,35 @@ function loadSavedProgress(): Record<number, LevelProgressRecord> {
   }
 }
 
+/** Custom thin-stroke Hint lightbulb-question glyph matching the serene ink-mist UI aesthetic */
+function HintBulbIcon({ className = 'w-[18px] h-[18px]' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M9.5 18h5" />
+      <path d="M10.5 21h3" />
+      <path d="M12 3a6.5 6.5 0 0 0-4.2 11.45c.72.62 1.2 1.48 1.33 2.43l.07.62h5.6l.07-.62c.13-.95.61-1.81 1.33-2.43A6.5 6.5 0 0 0 12 3Z" />
+      <path d="M10.65 8.6a1.45 1.45 0 0 1 2.75.65c0 .95-1.4 1.35-1.4 2.25" />
+      <circle cx="12" cy="14" r="0.55" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<ShadowPuzzleEngine | null>(null);
   const soundscapeRef = useRef<BackgroundSoundscapeManager | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [tutorialDone, setTutorialDone] = useState<boolean>(() => isTutorialCompleted());
-  const initialLevelIdRef = useRef<number>(loadLastLevelId(tutorialDone));
+  const initialLevelIdRef = useRef<number>(1);
 
   const [hud, setHud] = useState<EngineHudSnapshot>({
     levelId: initialLevelIdRef.current,
@@ -209,13 +164,18 @@ export default function App() {
     peaksAligned: false,
     layer2Aligned: false,
     layer2Deg: 0,
+    hasLightTilt: false,
+    lightTiltY: 0,
+    targetLightTiltY: 0,
+    lightAligned: true,
     rollDeg: 0,
     elapsedSeconds: 0,
     hintsUsed: 0,
     hintsRemaining: 3,
-    cueAxis: null,
-    hintNotice: null,
-    isDragging: false,
+    hintLimit: 3,
+    hintDimTarget: null,
+    hintGuidanceText: '',
+    requireSimultaneousDualLock: false,
     stars: 3,
     hintActive: false,
     revealStage: 'silhouette',
@@ -227,19 +187,12 @@ export default function App() {
     webglUnavailable: false,
   });
 
-  const [titleDismissed, setTitleDismissed] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [dockCollapsed, setDockCollapsed] = useState(false);
   const [chapterPickerOpen, setChapterPickerOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [userSettings, setUserSettings] = useState<UserSettings>(() => loadSettings());
-  const [seenMechanics, setSeenMechanics] = useState<Record<string, boolean>>(() =>
-    loadSeenMechanics()
-  );
   const [hidePostcardModal, setHidePostcardModal] = useState(false);
-  const [customPhotoUrls, setCustomPhotoUrls] = useState<Record<number, string>>({});
   const [silhouettePreviewUrl, setSilhouettePreviewUrl] = useState<string>('');
-  const [compareMode, setCompareMode] = useState<'dual' | 'slider'>('dual');
+  const [illustrationPreviewUrl, setIllustrationPreviewUrl] = useState<string>('');
+  const [compareMode, setCompareMode] = useState<'single' | 'slider'>('single');
   const [compareSplit, setCompareSplit] = useState<number>(50);
   const [rollDialValue, setRollDialValue] = useState<number>(0);
   const rollDialPrevRef = useRef<number>(0);
@@ -253,13 +206,6 @@ export default function App() {
     [hud.levelId]
   );
   const tutorialLevel = LEVELS[0];
-  const levelSvgPaths = useMemo(() => {
-    const map: Record<number, string> = {};
-    for (const lvl of MAIN_LEVELS) {
-      map[lvl.id] = buildSilhouetteSvgPath(lvl);
-    }
-    return map;
-  }, []);
 
   // Mount Three.js WebGL engine once inside isolated ref container
   useEffect(() => {
@@ -273,7 +219,6 @@ export default function App() {
       },
       initialLevelIdRef.current
     );
-    engine.setForgivingTolerance(userSettings.forgivingTolerance);
     engineRef.current = engine;
 
     return () => {
@@ -282,38 +227,7 @@ export default function App() {
     };
   }, []);
 
-  // Sync forgiving tolerance setting to engine & persist settings
-  useEffect(() => {
-    engineRef.current?.setForgivingTolerance(userSettings.forgivingTolerance);
-    saveSettings(userSettings);
-  }, [userSettings]);
-
-  // Remember last visited level across refreshes
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(LAST_LEVEL_KEY, String(hud.levelId));
-    } catch {
-      // Ignore storage errors
-    }
-  }, [hud.levelId]);
-
-  // Escape key closes open modals cleanly
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (settingsOpen) {
-        setSettingsOpen(false);
-      } else if (chapterPickerOpen) {
-        setChapterPickerOpen(false);
-      } else if (hud.phase === 'POSTCARD' && !hidePostcardModal) {
-        setHidePostcardModal(true);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settingsOpen, chapterPickerOpen, hud.phase, hidePostcardModal]);
-
-  // Mount scene-adaptive background soundscape manager (Guqin + Li River water / birdsong)
+  // Mount scene-adaptive background soundscape manager
   useEffect(() => {
     const soundscape = new BackgroundSoundscapeManager();
     soundscapeRef.current = soundscape;
@@ -332,40 +246,48 @@ export default function App() {
     };
   }, []);
 
-  // Switch background ambient soundscape smoothly when entering a different Guilin landmark chapter
   useEffect(() => {
     soundscapeRef.current?.setLevelScene(hud.levelId);
   }, [hud.levelId]);
 
-  // Gently duck background ambience during the solve temple-bell reveal chord
   useEffect(() => {
     const shouldDuck = hud.phase === 'SNAPPING' || hud.phase === 'REVEAL';
     soundscapeRef.current?.setDucked(shouldDuck);
   }, [hud.phase]);
 
-  // Keep background soundscape strictly synchronized with mute toggle
   useEffect(() => {
     soundscapeRef.current?.setMuted(muted);
   }, [muted]);
 
-  const postcardPreviewUrl = customPhotoUrls[currentLevel.id] ?? currentLevel.realPhotoAsset;
+  // Escape closes open gallery or postcard modal
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (chapterPickerOpen) {
+        setChapterPickerOpen(false);
+      } else if (hud.phase === 'POSTCARD' && !hidePostcardModal) {
+        setHidePostcardModal(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [chapterPickerOpen, hud.phase, hidePostcardModal]);
 
-  // Capture crisp restored silhouette preview on POSTCARD entry
   useEffect(() => {
     if (hud.phase === 'POSTCARD') {
       const silCanvas =
         engineRef.current?.getCurrentSilhouetteCanvas() ??
         createStyledSilhouetteCanvas(currentLevel, 1024, 640);
       setSilhouettePreviewUrl(silCanvas.toDataURL('image/png'));
+      setIllustrationPreviewUrl(currentLevel.illustrationAsset);
     }
-  }, [hud.phase, hud.levelId, currentLevel]);
+  }, [hud.phase, hud.levelId, hud.artworkVersion, currentLevel]);
 
-  // Reset modal presentation & persist solved stars + achievement badges on POSTCARD entry
   useEffect(() => {
     if (hud.phase === 'POSTCARD') {
       setHidePostcardModal(false);
       setChapterPickerOpen(false);
-      setCompareMode('dual');
+      setCompareMode('single');
       setCompareSplit(50);
       if (hud.levelId === 0) {
         markTutorialCompleted();
@@ -425,12 +347,6 @@ export default function App() {
     handleSelectLevel(1);
   }, [handleSelectLevel]);
 
-  const handlePrevLevel = useCallback(() => {
-    const idx = LEVELS.findIndex((l) => l.id === hud.levelId);
-    const prevIdx = idx <= 0 ? LEVELS.length - 1 : idx - 1;
-    handleSelectLevel(LEVELS[prevIdx].id);
-  }, [hud.levelId, handleSelectLevel]);
-
   const handleNextLevel = useCallback(() => {
     if (hud.levelId === 0) {
       markTutorialCompleted();
@@ -472,7 +388,7 @@ export default function App() {
 
   const handleSavePostcard = useCallback(() => {
     const artSource =
-      engineRef.current?.getCurrentArtworkSource() ??
+      engineRef.current?.getCurrentIllustrationCanvas() ??
       createProceduralGuilinCanvas(currentLevel, 1600, 1000);
     const silSource =
       engineRef.current?.getCurrentSilhouetteCanvas() ??
@@ -498,73 +414,42 @@ export default function App() {
     engineRef.current?.setScrollRevealMode(mode);
   }, []);
 
-  const handleCustomPhotoUpload = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const levelId = currentLevel.id;
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          const dataUrl = reader.result;
-          engineRef.current?.setCustomPhotoForCurrentLevel(dataUrl);
-          setCustomPhotoUrls((prev) => ({ ...prev, [levelId]: dataUrl }));
-        }
-      };
-      reader.readAsDataURL(file);
-      e.target.value = '';
-    },
-    [currentLevel.id]
-  );
-
   const showPostcard = hud.phase === 'POSTCARD' && !hidePostcardModal;
   const isPlayingOrIntro = hud.phase === 'INTRO' || hud.phase === 'PLAYING';
   const proximityPct = Math.round(hud.proximity * 100);
   const solvedCount = MAIN_LEVELS.filter((l) => (levelProgress[l.id]?.stars ?? 0) > 0).length;
-  const perfectCount = MAIN_LEVELS.filter((l) => (levelProgress[l.id]?.stars ?? 0) >= 3).length;
   const totalBadgesEarned = useMemo(
     () =>
       MAIN_LEVELS.reduce((sum, lvl) => {
         const rec = levelProgress[lvl.id];
         if (!rec) return sum;
-        return sum + (rec.speedrun ? 1 : 0) + (rec.noHint ? 1 : 0);
+        return sum + (rec.speedrun ? 1 : 0) + (rec.noHint ? 1 : 0) + (rec.perfect ? 1 : 0);
       }, 0),
     [levelProgress]
   );
-  const totalBadgesPossible = MAIN_LEVELS.length * 2;
+  const totalBadgesPossible = MAIN_LEVELS.length * 3;
   const isTutorialLevel = currentLevel.id === 0;
   const tutorialStep: 1 | 2 | 3 =
     hud.proximity >= 0.52 ? 3 : hud.userMoved || hud.proximity >= 0.16 ? 2 : 1;
   const runEarnedSpeedrun = !isTutorialLevel && hud.elapsedSeconds <= currentLevel.speedrunSec;
   const runEarnedNoHint = !isTutorialLevel && hud.hintsUsed === 0;
-  const hudFaded = hud.isDragging && hud.phase === 'PLAYING';
+  const runEarnedPerfect = !isTutorialLevel && hud.stars >= 3;
+  const landmarkName = getShortLandmarkName(currentLevel.location);
 
-  const activeMechanicKey =
-    currentLevel.controlMode === 'DUAL_LAYER' && !seenMechanics['DUAL_LAYER']
-      ? 'DUAL_LAYER'
-      : currentLevel.controlMode === 'FULL_3DOF' && !seenMechanics['FULL_3DOF']
-        ? 'FULL_3DOF'
-        : null;
-
-  const dismissMechanicCard = useCallback((key: string) => {
-    setSeenMechanics((prev) => {
-      const next = { ...prev, [key]: true };
-      try {
-        window.localStorage.setItem(SEEN_MECHANICS_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
-  }, []);
-
-  const handleEnterGame = useCallback(() => {
-    soundscapeRef.current?.unlock();
-    setTitleDismissed(true);
-  }, []);
+  // Clean 3-dot main chapter progress rhythm in the top-right corner
+  const mobileDotLevels = useMemo(() => {
+    const idx = MAIN_LEVELS.findIndex((l) => l.id === hud.levelId);
+    const safeIdx = idx >= 0 ? idx : 0;
+    const start = Math.max(0, Math.min(MAIN_LEVELS.length - 3, safeIdx - 1));
+    return MAIN_LEVELS.slice(start, start + 3);
+  }, [hud.levelId]);
 
   const handleLayer2Slider = useCallback((deg: number) => {
     engineRef.current?.setLayer2AngleDeg(deg);
+  }, []);
+
+  const handleLightTiltSlider = useCallback((tiltY: number) => {
+    engineRef.current?.setLightTiltY(tiltY);
   }, []);
 
   const handleRollDialChange = useCallback((nextVal: number) => {
@@ -585,8 +470,84 @@ export default function App() {
     engineRef.current?.rotateRollDeg(deltaDeg);
   }, []);
 
+  // Sub-dimension alignment breakdown for multi-variable levels (zero opaque waiting)
+  const subDimStatus = useMemo(() => {
+    if (hud.phase !== 'PLAYING') return null;
+    const isDual = currentLevel.controlMode === 'DUAL_LAYER';
+    if (isDual && hud.hasLightTilt) {
+      if (hud.peaksAligned && hud.layer2Aligned && hud.lightAligned) return '主副灯齐契 · 微调定影';
+      if (hud.peaksAligned && hud.layer2Aligned && !hud.lightAligned) return '双影已稳 · 待调灯角';
+      if (hud.peaksAligned && !hud.layer2Aligned && hud.lightAligned) return '主影灯正 · 待调副影';
+      if (!hud.peaksAligned && hud.layer2Aligned && hud.lightAligned) return '副影灯正 · 待合主影';
+      if (hud.peaksAligned) return '主影已稳 · 待调副影与灯角';
+      if (hud.layer2Aligned) return '副影已稳 · 待合主影与灯角';
+      if (hud.lightAligned) return '灯角已明 · 待合主副影';
+      return '主影 · 副影 · 灯角 未契';
+    }
+    if (hud.hasLightTilt) {
+      if (hud.peaksAligned && hud.lightAligned) return '主影灯正 · 微调定影';
+      if (hud.peaksAligned && !hud.lightAligned) return '主影已稳 · 待调灯角';
+      if (!hud.peaksAligned && hud.lightAligned) return '灯角已明 · 待合主影';
+      return '主影 · 灯角 待合';
+    }
+    if (isDual) {
+      if (hud.peaksAligned && hud.layer2Aligned) return '主副同契 · 微调定影';
+      if (hud.peaksAligned && !hud.layer2Aligned) return '主影已合 · 待调副影';
+      if (!hud.peaksAligned && hud.layer2Aligned) return '副影已稳 · 待合主影';
+      return hud.requireSimultaneousDualLock ? '双影须同帧合契' : '主影 · 副影 未契';
+    }
+    return null;
+  }, [
+    hud.phase,
+    hud.hasLightTilt,
+    hud.peaksAligned,
+    hud.layer2Aligned,
+    hud.lightAligned,
+    hud.requireSimultaneousDualLock,
+    currentLevel.controlMode,
+  ]);
+
+  // Bottom poetic whisper caption matching the serene minimalist indie-art aesthetic
+  const whisperCaption = useMemo(() => {
+    if (hud.phase === 'INTRO') return '浮石初聚 · 旋石寻影';
+    if (hud.phase === 'SNAPPING') return '石影归位 · 山色定格';
+    if (hud.phase === 'REVEAL') {
+      if (hud.revealStage === 'silhouette') return '墨影成山 · 烟岚初显';
+      return '水墨晕染 · 绘本丹青入画';
+    }
+    if (hud.hintActive && hud.hintGuidanceText) {
+      return hud.hintGuidanceText;
+    }
+    if (isTutorialLevel) {
+      if (tutorialStep === 1) return '拖拽旋转视角 · 观影寻山';
+      if (tutorialStep === 2) return '接近正确角度时，石缘将泛起微金共鸣';
+      return '山影将成 · 轻按方向键细微调校';
+    }
+    if (subDimStatus && (hud.peaksAligned || hud.layer2Aligned || (hud.hasLightTilt && hud.lightAligned) || hud.proximity > 0.35)) {
+      return subDimStatus;
+    }
+    if (hud.proximity > 0.72) return '金缘共鸣 · 细微调校即可定影';
+    if (hud.lockedCount > 0) return '影石已定 · 续合余影';
+    if (hud.proximity > 0.22) return '轮廓渐明 · 顺光寻影';
+    return '拖拽旋转视角 · 寻觅桂林山水投影';
+  }, [
+    hud.phase,
+    hud.revealStage,
+    hud.hintActive,
+    hud.hintGuidanceText,
+    hud.proximity,
+    hud.lockedCount,
+    hud.peaksAligned,
+    hud.layer2Aligned,
+    hud.hasLightTilt,
+    hud.lightAligned,
+    subDimStatus,
+    isTutorialLevel,
+    tutorialStep,
+  ]);
+
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#0d1215] text-[#ede7d9]">
+    <div className="relative w-screen h-screen overflow-hidden bg-[#0c1114] text-[#ebe6da]">
       {/* Dedicated WebGL Mount Container */}
       <div
         ref={canvasMountRef}
@@ -594,575 +555,631 @@ export default function App() {
         aria-label="寻影·桂林 3D 光影解谜画布"
       />
 
+      {/* Subtle Atmospheric Ink-Wash Edge Scrims (guarantees crisp legibility with zero center obstruction) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 z-10 h-28 bg-gradient-to-b from-[#090e11]/75 via-[#090e11]/25 to-transparent"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-10 h-32 bg-gradient-to-t from-[#090e11]/82 via-[#090e11]/30 to-transparent"
+      />
+
       {/* Graceful WebGL Fallback */}
       {hud.webglUnavailable && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0d1215] p-6">
-          <div className="max-w-md border border-[#d6c6a5]/20 bg-[#141c20] p-8 text-center">
-            <h1 className="font-serif-cn text-2xl font-semibold text-[#f3ece0]">寻影 · 桂林</h1>
-            <p className="mt-3 text-sm leading-relaxed text-[#b9c1be]">
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0c1114] p-6">
+          <div className="max-w-md border border-[#d8d0be]/20 bg-[#12191d] p-8 text-center">
+            <h1 className="font-serif-cn text-2xl font-normal tracking-widest text-[#f2ece0]">
+              寻影 · 桂林
+            </h1>
+            <p className="mt-3 text-sm leading-relaxed text-[#a8b3b1]">
               当前浏览器环境未启用 WebGL 渲染。请开启硬件加速或使用现代浏览器体验完整 3D 实时光影解谜。
             </p>
           </div>
         </div>
       )}
 
-      {/* Hidden local photo upload input */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={handleCustomPhotoUpload}
-      />
-
-      {/* Minimalist Ink-Wash Title Overlay ("入画") — unlocks audio cleanly on first click */}
-      {!titleDismissed && !hud.webglUnavailable && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0a0f12]/72 backdrop-blur-[3px] p-6">
-          <div className="w-full max-w-[440px] border border-[#d6c6a5]/28 bg-[#0f161a]/94 px-8 py-9 text-center shadow-2xl">
-            <div className="mx-auto mb-4 w-9 h-9 bg-[#b03026] text-[#f7efe0] flex flex-col items-center justify-center font-serif-cn text-[11px] leading-[1.08] font-semibold select-none">
-              <span>寻</span>
-              <span>影</span>
-            </div>
-            <h1 className="font-serif-cn text-3xl sm:text-4xl font-semibold tracking-[0.22em] text-[#f5efe2]">
-              寻影·桂林
-            </h1>
-            <p className="mt-3 font-serif-cn text-sm text-[#c7bfa9] tracking-widest">
-              旋石聚墨 · 见山见水
-            </p>
-            <p className="mt-4 text-xs leading-relaxed text-[#929e9b]">
-              在光影交错间旋转悬浮喀斯特碎石，令散落墨影在宣纸卷轴上归位成画，重现桂林十景。
-            </p>
-            <button
-              type="button"
-              onClick={handleEnterGame}
-              className="mt-7 inline-flex items-center justify-center min-h-[44px] px-9 font-serif-cn text-sm tracking-[0.2em] bg-[#244c44] text-[#f6f1e6] border border-[#7bc2b2]/45 hover:bg-[#2d5d54] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8c399]"
-            >
-              {solvedCount > 0 || tutorialDone ? '继续寻影' : '入画寻影'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Top Minimal Gallery Bar (auto-fades while dragging to keep focus on shadow play) */}
-      <header
-        className={`pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 py-3 sm:px-7 sm:py-4 transition-opacity duration-200 ${
-          hudFaded ? 'opacity-25' : 'opacity-100'
-        }`}
-      >
-        {/* Brand & Current Chapter Info */}
-        <div className="pointer-events-auto flex items-baseline gap-2.5 sm:gap-3.5 min-w-0">
-          <h1 className="font-serif-cn text-base sm:text-xl font-semibold tracking-wider text-[#f3ece0] whitespace-nowrap shrink-0">
-            寻影·桂林
-          </h1>
-          <span aria-hidden="true" className="text-[#d6c6a5]/30">
-            /
-          </span>
-          <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-[13px] text-[#c7c2b6] min-w-0 truncate">
-            <span className="whitespace-nowrap">{currentLevel.chapter}</span>
-            <span aria-hidden="true" className="text-[#d6c6a5]/35">
-              ·
+      {/* =====================================================================
+          TOP BAR — Poetic Minimalist Ink-Wash Gallery Header
+          Spacious 28px-36px edge breathing room, slender serif title, sleek 3-dot progress rhythm
+      ===================================================================== */}
+      <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-start justify-between gap-4 px-7 pt-7 sm:px-10 sm:pt-9">
+        {/* Top-Left: Slender Editorial Serif Chapter Title + Quiet Unboxed Subline */}
+        <div className="pointer-events-auto min-w-0">
+          <button
+            type="button"
+            onClick={() => setChapterPickerOpen(true)}
+            aria-label={`当前关卡 ${formatChapterIndex(currentLevel.id)} ${currentLevel.title}，点击打开桂林十景画册`}
+            title="点击打开桂林十景画册"
+            className="group flex items-baseline gap-2.5 sm:gap-3.5 text-left transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e6b86a]/70"
+          >
+            <span className="font-display-serif text-[24px] sm:text-[31px] leading-none font-light tracking-[0.08em] text-[#ece8de]/92 whitespace-nowrap shrink-0">
+              {formatChapterIndex(currentLevel.id)}
             </span>
-            <span className="font-serif-cn text-[#ede6d6] whitespace-nowrap">{currentLevel.title}</span>
-            <span aria-hidden="true" className="hidden lg:inline text-[#d6c6a5]/35">
-              ·
-            </span>
-            <span className="hidden lg:inline text-[#9fa9a6] whitespace-nowrap">{currentLevel.location}</span>
             <span
-              className={`hidden sm:inline-block ml-0.5 px-1.5 py-0.5 text-[10px] border whitespace-nowrap ${getDifficultyBadgeClass(
-                currentLevel.difficultyTier
-              )}`}
-              title={`${currentLevel.difficultyLabel} · ${currentLevel.pieceCount} 枚空间碎片`}
+              aria-hidden="true"
+              className="font-display-serif text-lg sm:text-[23px] leading-none font-extralight text-[#d8d3c3]/28 select-none"
             >
-              {currentLevel.difficultyShortLabel} · {currentLevel.pieceCount}枚
+              /
             </span>
+            <h1 className="font-serif-cn text-[18px] sm:text-[24px] leading-none font-light tracking-[0.14em] text-[#ece8de]/92 group-hover:text-[#faf4e4] transition-colors truncate">
+              <span>{currentLevel.title}</span>
+              <span aria-hidden="true" className="mx-1.5 sm:mx-2 text-[#d8d3c3]/40">
+                ·
+              </span>
+              <span className="text-[#dad6cb]/85">{landmarkName}</span>
+            </h1>
+          </button>
+
+          {/* Whisper-Quiet Unboxed Metadata Subline (Zero Pill Boxes) */}
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] tracking-[0.08em] text-[#9aa8a9]/68">
+            <span>桂林</span>
+            <span aria-hidden="true" className="text-[#d8d3c3]/22">
+              ·
+            </span>
+            <span className={getDifficultyAccentText(currentLevel.difficultyTier)}>
+              {currentLevel.difficultyShortLabel} · {currentLevel.mechanicTag}
+            </span>
+            {hud.phase === 'PLAYING' && subDimStatus && (
+              <>
+                <span aria-hidden="true" className="text-[#d8d3c3]/22">
+                  ·
+                </span>
+                <span
+                  className={
+                    (hud.peaksAligned && (!hud.hasLightTilt || hud.lightAligned) && (currentLevel.controlMode !== 'DUAL_LAYER' || hud.layer2Aligned))
+                      ? 'text-[#e6b86a]'
+                      : (hud.peaksAligned || (hud.hasLightTilt && hud.lightAligned) || hud.layer2Aligned)
+                        ? 'text-[#9bd0c2]'
+                        : 'text-[#9aa8a9]/78'
+                  }
+                >
+                  {subDimStatus}
+                </span>
+              </>
+            )}
+            {hud.phase === 'PLAYING' && hud.totalCount > 0 && (
+              <>
+                <span aria-hidden="true" className="text-[#d8d3c3]/22">
+                  ·
+                </span>
+                <span
+                  className={hud.lockedCount > 0 ? 'text-[#e6b86a]' : 'text-[#9aa8a9]/68'}
+                  title="到达正确位置的石影会自动定影共鸣"
+                >
+                  已定影{' '}
+                  <span className="font-mono-num">
+                    {hud.lockedCount}/{hud.totalCount}
+                  </span>
+                </span>
+              </>
+            )}
+            <span aria-hidden="true" className="text-[#d8d3c3]/22">
+              ·
+            </span>
+            <span className="font-mono-num text-[#9aa8a9]/62">{formatDuration(hud.elapsedSeconds)}</span>
+            {isTutorialLevel && isPlayingOrIntro && (
+              <>
+                <span aria-hidden="true" className="text-[#d8d3c3]/22">
+                  ·
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSkipTutorial}
+                  className="text-[#a8ccd6]/80 hover:text-[#f2eadb] underline underline-offset-4 transition-colors whitespace-nowrap"
+                >
+                  跳过引导 →
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Right Functional Utility Row */}
-        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* 10-Level Chapter Stepper + Gallery Picker Trigger */}
-          <div className="flex items-center border border-[#d6c6a5]/18 bg-[#0e1418]/92">
-            <button
-              type="button"
-              onClick={handlePrevLevel}
-              aria-label="上一关"
-              className="hidden sm:flex items-center justify-center min-w-[32px] min-h-[38px] text-[#aeb5b2] hover:text-[#f3ece0] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8c399]"
-              title="上一关"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
+        {/* Top-Right: Minimalist 3-Dot Chapter Rhythm + Hairline Divider + Crisp Utility Icons */}
+        <div className="pointer-events-auto flex items-center gap-3.5 sm:gap-5 pt-1 shrink-0">
+          <nav aria-label="快捷关卡切换" className="flex items-center gap-2.5">
+            {mobileDotLevels.map((lvl) => {
+              const active = lvl.id === hud.levelId;
+              const solved = lvl.id > 0 && (levelProgress[lvl.id]?.stars ?? 0) > 0;
+              return (
+                <button
+                  key={lvl.id}
+                  type="button"
+                  onClick={() => handleSelectLevel(lvl.id)}
+                  aria-label={`${formatChapterIndex(lvl.id)} ${lvl.title}`}
+                  aria-current={active ? 'step' : undefined}
+                  title={`${formatChapterIndex(lvl.id)} / ${lvl.title} · ${getShortLandmarkName(lvl.location)}`}
+                  className="group flex items-center justify-center w-5 h-7 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e6b86a]/70"
+                >
+                  <span
+                    className={`block rounded-full transition-all duration-200 ${
+                      active
+                        ? 'w-2.5 h-2.5 bg-[#e6b86a] shadow-[0_0_12px_rgba(230,184,106,0.72)]'
+                        : solved
+                          ? 'w-2 h-2 bg-[#b7c8c4]/70 group-hover:bg-[#e6b86a]/85 group-hover:scale-110'
+                          : 'w-2 h-2 bg-[#6d8084]/42 group-hover:bg-[#b5c3c5]/75 group-hover:scale-110'
+                    }`}
+                  />
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Hairline Vertical Divider */}
+          <span aria-hidden="true" className="h-4 w-px bg-[#d8d3c3]/22" />
+
+          {/* Unboxed Delicate Outline Utility Icons */}
+          <div className="flex items-center gap-1 sm:gap-1.5">
             <button
               type="button"
               onClick={() => setChapterPickerOpen((v) => !v)}
-              aria-label="打开十景画册选关"
-              className="flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 text-xs sm:text-sm sm:border-x border-[#d6c6a5]/14 text-[#ede6d6] hover:bg-[#1a282d] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8c399]"
-              title="打开十景画册选关"
+              aria-label="打开桂林十景画册"
+              title="桂林十景画册与成就"
+              className={`flex items-center justify-center w-9 h-9 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#ecc77a]/70 ${
+                chapterPickerOpen
+                  ? 'text-[#f0ca7d]'
+                  : 'text-[#aebcbb]/75 hover:text-[#f2ece0]'
+              }`}
             >
-              <BookOpen className="w-3.5 h-3.5 text-[#c8b282]" />
-              <span className="font-serif-cn">画册</span>
-              <span className="font-mono-num text-[11px] text-[#b4bdb9]">
-                {isTutorialLevel ? '序章' : `${hud.levelId}/${MAIN_LEVELS.length}`}
-              </span>
+              <BookOpen className="w-[18px] h-[18px]" strokeWidth={1.5} />
             </button>
+
             <button
               type="button"
-              onClick={handleNextLevel}
-              aria-label="下一关"
-              className="hidden sm:flex items-center justify-center min-w-[32px] min-h-[38px] text-[#aeb5b2] hover:text-[#f3ece0] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8c399]"
-              title="下一关"
+              onClick={handleToggleViewMode}
+              disabled={!isPlayingOrIntro}
+              aria-label={hud.viewMode === 'scroll' ? '恢复全景视野' : '放大细观拼影'}
+              title={hud.viewMode === 'scroll' ? '恢复全景视野 (V)' : '放大细观拼影 (V)'}
+              className={`flex items-center justify-center w-9 h-9 rounded-full transition-colors disabled:opacity-30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#ecc77a]/70 ${
+                hud.viewMode === 'scroll'
+                  ? 'text-[#f0ca7d]'
+                  : 'text-[#aebcbb]/75 hover:text-[#f2ece0]'
+              }`}
             >
-              <ChevronRight className="w-4 h-4" />
+              <Eye className="w-[18px] h-[18px]" strokeWidth={1.5} />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleMute}
+              aria-label={muted ? '开启音效' : '静音'}
+              title={muted ? '开启古琴与山水环境音效' : '静音'}
+              className="flex items-center justify-center w-9 h-9 rounded-full text-[#aebcbb]/80 hover:text-[#f2ece0] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#ecc77a]/70"
+            >
+              {muted ? (
+                <VolumeX className="w-[19px] h-[19px] text-[#7c8c8e]" strokeWidth={1.5} />
+              ) : (
+                <Volume2 className="w-[19px] h-[19px]" strokeWidth={1.5} />
+              )}
             </button>
           </div>
-
-          {/* Camera View Preset Toggle ("正视卷轴" / "舞台全景") */}
-          <button
-            type="button"
-            onClick={handleToggleViewMode}
-            disabled={!isPlayingOrIntro}
-            aria-label={hud.viewMode === 'scroll' ? '切换舞台全景视角' : '切换正视卷轴视角'}
-            className={`flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 text-xs sm:text-sm border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8c399] ${
-              hud.viewMode === 'scroll'
-                ? 'border-[#7bc2b2]/60 bg-[#1d3935]/95 text-[#eef7f4]'
-                : 'border-[#d6c6a5]/18 bg-[#0e1418]/92 text-[#e4dccb] hover:border-[#d6c6a5]/40 hover:text-white disabled:opacity-40'
-            }`}
-            title="切换舞台全景 / 正视卷轴视角 (V)"
-          >
-            <Eye className="w-3.5 h-3.5 text-[#c8b282]" />
-            <span className="hidden sm:inline">
-              {hud.viewMode === 'scroll' ? '舞台全景' : '正视卷轴'}
-            </span>
-          </button>
-
-          {/* Hint ("灵犀") */}
-          <button
-            type="button"
-            onClick={handleHint}
-            disabled={!isPlayingOrIntro || hud.hintsRemaining <= 0}
-            className={`flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 text-xs sm:text-sm border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8c399] ${
-              hud.hintActive
-                ? 'border-[#66b0a1]/60 bg-[#1e3c37]/95 text-[#e9f5f2]'
-                : 'border-[#d6c6a5]/18 bg-[#0e1418]/92 text-[#e4dccb] hover:border-[#d6c6a5]/40 hover:text-white disabled:opacity-40'
-            }`}
-            title={
-              hud.hintsRemaining > 0
-                ? `轻引碎石向正确角度偏转少许 (Space) · 剩余 ${hud.hintsRemaining} 次`
-                : '灵犀已尽 · 请自行微调'
-            }
-          >
-            <Sparkles className="w-3.5 h-3.5 text-[#c8b282]" />
-            <span>灵犀</span>
-            <span className="font-mono-num text-[10px] text-[#9aa5a2]">
-              {hud.hintsRemaining > 0 ? hud.hintsRemaining : '已尽'}
-            </span>
-          </button>
-
-          {/* Reset ("归位") */}
-          <button
-            type="button"
-            onClick={handleReset}
-            aria-label="重置初始角度"
-            className="flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 text-xs sm:text-sm border border-[#d6c6a5]/18 bg-[#0e1418]/92 text-[#e4dccb] hover:border-[#d6c6a5]/40 hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8c399]"
-            title="重置初始乱序角度 (R)"
-          >
-            <RotateCcw className="w-3.5 h-3.5 text-[#b5bebc]" />
-            <span className="hidden md:inline">归位</span>
-          </button>
-
-          {/* Settings Drawer Trigger */}
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            aria-label="打开偏好设置"
-            className={`flex items-center justify-center min-w-[38px] min-h-[38px] border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8c399] ${
-              settingsOpen
-                ? 'border-[#7bc2b2]/60 bg-[#1d3935]/95 text-[#eef7f4]'
-                : 'border-[#d6c6a5]/18 bg-[#0e1418]/92 text-[#d4cec0] hover:border-[#d6c6a5]/40 hover:text-white'
-            }`}
-            title="偏好设置（禅意模式 / 宽容容差 / 音效 / 换实景图）"
-          >
-            <Settings className="w-4 h-4 text-[#c8b282]" />
-          </button>
         </div>
       </header>
 
-      {/* Settings & Accessibility Modal */}
-      {settingsOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="寻影偏好设置"
-          className="fixed inset-0 z-30 flex items-center justify-center bg-[#080c0e]/82 p-4"
-          onClick={() => setSettingsOpen(false)}
-        >
-          <div
-            className="w-full max-w-[420px] border border-[#d6c6a5]/25 bg-[#10171b] p-5 sm:p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between pb-3.5 border-b border-[#d6c6a5]/14">
-              <h2 className="font-serif-cn text-lg font-semibold text-[#f4ede0]">偏好设置</h2>
+      {/* =====================================================================
+          BOTTOM HUD — Hairline Diamond Whisper Prompt + Right Twin Medallions
+          Strictly mirrors the serene open-canvas composition of the reference
+      ===================================================================== */}
+      {hud.phase !== 'POSTCARD' && (
+        <>
+          {/* Dedicated Vertical「月灯仰角」Lever (Left Edge — zero conflict with Right-Click/Shift) */}
+          {hud.phase === 'PLAYING' && hud.hasLightTilt && (
+            <div
+              className="pointer-events-auto fixed left-3.5 sm:left-8 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2 select-none"
+              aria-label="月灯仰角调节"
+            >
+              <span
+                className={`font-serif-cn text-[11px] tracking-[0.14em] transition-colors ${
+                  hud.hintActive && hud.hintDimTarget === 'light'
+                    ? 'text-[#f0ca7d] animate-pulse'
+                    : hud.lightAligned
+                      ? 'text-[#e6b86a]'
+                      : 'text-[#cfd8d6]/80'
+                }`}
+              >
+                月灯仰角
+              </span>
+
+              {hud.hintActive && hud.hintDimTarget === 'light' && (
+                <span className="text-[10px] tracking-wider text-[#f0ca7d]">
+                  {hud.lightTiltY < hud.targetLightTiltY ? '↑ 上调' : '↓ 下调'}
+                </span>
+              )}
+
               <button
                 type="button"
-                onClick={() => setSettingsOpen(false)}
-                aria-label="关闭设置"
-                className="flex items-center justify-center min-w-[36px] min-h-[36px] border border-[#d6c6a5]/18 text-[#b4bdb9] hover:text-white hover:border-[#d6c6a5]/40 transition-colors"
+                onClick={() => handleLightTiltSlider(hud.lightTiltY + 0.05)}
+                aria-label="调高月灯仰角"
+                aria-keyshortcuts="]"
+                title="调高月灯仰角 ( ] )"
+                className="flex items-center justify-center w-9 h-9 rounded-full border border-[#d8d3c3]/22 bg-[#0e1518]/65 text-[11px] font-mono-num text-[#cfd8d6]/85 hover:border-[#ecc77a]/60 hover:text-[#f6edd9] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#ecc77a]/80 transition-colors"
               >
-                <X className="w-4 h-4" />
+                +
               </button>
+
+              <div
+                className={`relative w-11 h-36 sm:h-44 flex items-center justify-center rounded-full border transition-colors focus-within:ring-1 focus-within:ring-[#ecc77a]/80 ${
+                  hud.hintActive && hud.hintDimTarget === 'light'
+                    ? 'border-[#f0ca7d]/70 bg-[#1c1912]/72 shadow-[0_0_16px_rgba(240,202,125,0.28)]'
+                    : hud.lightAligned
+                      ? 'border-[#e6b86a]/45 bg-[#10181b]/55'
+                      : 'border-[#d8d3c3]/16 bg-[#0d1417]/50'
+                }`}
+              >
+                <input
+                  type="range"
+                  role="slider"
+                  tabIndex={0}
+                  min={-0.75}
+                  max={0.75}
+                  step={0.01}
+                  value={hud.lightTiltY}
+                  onChange={(e) => handleLightTiltSlider(Number(e.target.value))}
+                  onKeyDown={(e) => {
+                    let nextTilt: number | null = null;
+                    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
+                      nextTilt = hud.lightTiltY + 0.02;
+                    } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
+                      nextTilt = hud.lightTiltY - 0.02;
+                    } else if (e.key === 'PageUp') {
+                      nextTilt = hud.lightTiltY + 0.1;
+                    } else if (e.key === 'PageDown') {
+                      nextTilt = hud.lightTiltY - 0.1;
+                    } else if (e.key === 'Home') {
+                      nextTilt = -0.75;
+                    } else if (e.key === 'End') {
+                      nextTilt = 0.75;
+                    }
+                    if (nextTilt !== null) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleLightTiltSlider(nextTilt);
+                    }
+                  }}
+                  aria-label="月灯仰角滑杆"
+                  aria-orientation="vertical"
+                  aria-valuemin={-0.75}
+                  aria-valuemax={0.75}
+                  aria-valuenow={Number(hud.lightTiltY.toFixed(2))}
+                  aria-valuetext={`${Math.round(hud.lightTiltY * 28)}°`}
+                  aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
+                  className="zen-slider w-32 sm:w-40 -rotate-90 cursor-ns-resize focus-visible:outline-none"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleLightTiltSlider(hud.lightTiltY - 0.05)}
+                aria-label="调低月灯仰角"
+                aria-keyshortcuts="["
+                title="调低月灯仰角 ( [ )"
+                className="flex items-center justify-center w-9 h-9 rounded-full border border-[#d8d3c3]/22 bg-[#0e1518]/65 text-[11px] font-mono-num text-[#cfd8d6]/85 hover:border-[#ecc77a]/60 hover:text-[#f6edd9] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#ecc77a]/80 transition-colors"
+              >
+                −
+              </button>
+
+              <span
+                className={`font-mono-num text-[10px] transition-colors ${
+                  hud.lightAligned ? 'text-[#e6b86a]' : 'text-[#9aa8a9]/80'
+                }`}
+              >
+                {hud.lightAligned
+                  ? '已明'
+                  : `${Math.round(hud.lightTiltY * 28) > 0 ? '+' : ''}${Math.round(hud.lightTiltY * 28)}°`}
+              </span>
+              <span className="hidden sm:block text-[9px] tracking-[0.06em] text-[#839496]/72">
+                [ / ] · Alt+拖
+              </span>
+            </div>
+          )}
+
+          {/* Contextual Minimalist Controls (Tutorial steps / DUAL_LAYER / FULL_3DOF) */}
+          <div className="pointer-events-none fixed inset-x-0 bottom-[62px] sm:bottom-[68px] z-20 flex flex-col items-center gap-2 px-4">
+            {/* Beginner Tutorial 3-Step Whisper Strip (Prologue Level 0 Only) */}
+            {isTutorialLevel && isPlayingOrIntro && (
+              <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] tracking-[0.06em]">
+                {[
+                  { num: 1, label: '拖拽旋石' },
+                  { num: 2, label: '观影定石' },
+                  { num: 3, label: '微调入画' },
+                ].map((s, idx) => {
+                  const done = tutorialStep > s.num;
+                  const active = tutorialStep === s.num;
+                  return (
+                    <React.Fragment key={s.num}>
+                      {idx > 0 && (
+                        <span aria-hidden="true" className="text-[#d8d3c3]/25 text-[9px]">
+                          ◇
+                        </span>
+                      )}
+                      <span
+                        className={`inline-flex items-center gap-1 transition-colors ${
+                          done
+                            ? 'text-[#9bd0c2]'
+                            : active
+                              ? 'text-[#f0ca7d]'
+                              : 'text-[#89999b]/60'
+                        }`}
+                      >
+                        {done ? (
+                          <Check className="w-3 h-3" />
+                        ) : (
+                          <span className="font-mono-num text-[10px]">{s.num}.</span>
+                        )}
+                        <span className="font-serif-cn">{s.label}</span>
+                      </span>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* DUAL_LAYER Secondary Axis Strip */}
+            {hud.phase === 'PLAYING' && currentLevel.controlMode === 'DUAL_LAYER' && (
+              <div
+                className={`pointer-events-auto flex flex-wrap items-center justify-center gap-3 px-4 py-2 rounded-full border text-[11px] max-w-[600px] w-full transition-colors ${
+                  hud.hintActive && hud.hintDimTarget === 'layer2'
+                    ? 'border-[#f0ca7d]/70 bg-[#1c1912]/80 shadow-[0_0_16px_rgba(240,202,125,0.24)]'
+                    : 'border-[#d8d3c3]/18 bg-[#0d1417]/72'
+                }`}
+              >
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-serif-cn text-[#e7dcc4]">
+                    {hud.requireSimultaneousDualLock ? '同帧合契' : '副影旋轴'}
+                  </span>
+                  <span className="hidden sm:inline text-[10px] text-[#8b9b9d]">
+                    Shift+拖 / 右键 / Q·E
+                  </span>
+                  <span aria-hidden="true" className="hidden sm:inline text-[#d8d3c3]/25">
+                    ·
+                  </span>
+                  <span className="text-[10px] text-[#9aa8a9]">
+                    主影
+                    <span className={hud.peaksAligned ? 'text-[#9bd0c2] ml-0.5' : 'text-[#7f8f91] ml-0.5'}>
+                      {hud.peaksAligned ? '已稳' : '未合'}
+                    </span>
+                  </span>
+                  <span aria-hidden="true" className="text-[#d8d3c3]/25">
+                    ·
+                  </span>
+                  <span className="text-[10px] text-[#9aa8a9]">
+                    副影
+                    <span className={hud.layer2Aligned ? 'text-[#9bd0c2] ml-0.5' : 'text-[#7f8f91] ml-0.5'}>
+                      {hud.layer2Aligned ? '已稳' : '未合'}
+                    </span>
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 flex-1 min-w-[165px]">
+                  <button
+                    type="button"
+                    onClick={() => handleLayer2Slider(hud.layer2Deg - 2)}
+                    aria-label="左旋副影"
+                    aria-keyshortcuts="q"
+                    className="w-6 h-6 rounded-full border border-[#d8d3c3]/20 text-[10px] text-[#cfc9b9] hover:border-[#ecc77a]/55 hover:text-[#f5ecd6] transition-colors"
+                    title="左旋副影 (Q)"
+                  >
+                    Q
+                  </button>
+                  <input
+                    type="range"
+                    role="slider"
+                    min={-70}
+                    max={70}
+                    step={0.5}
+                    value={hud.layer2Deg}
+                    onChange={(e) => handleLayer2Slider(Number(e.target.value))}
+                    aria-label="副影旋轴角度"
+                    aria-valuemin={-70}
+                    aria-valuemax={70}
+                    aria-valuenow={hud.layer2Deg}
+                    className="zen-slider w-full"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleLayer2Slider(hud.layer2Deg + 2)}
+                    aria-label="右旋副影"
+                    aria-keyshortcuts="e"
+                    className="w-6 h-6 rounded-full border border-[#d8d3c3]/20 text-[10px] text-[#cfc9b9] hover:border-[#ecc77a]/55 hover:text-[#f5ecd6] transition-colors"
+                    title="右旋副影 (E)"
+                  >
+                    E
+                  </button>
+                  <span className="font-mono-num text-[10px] text-[#a7b3b1] w-9 text-right shrink-0">
+                    {hud.layer2Deg > 0 ? `+${hud.layer2Deg}°` : `${hud.layer2Deg}°`}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* FULL_3DOF In-Plane Roll Jog Dial */}
+            {hud.phase === 'PLAYING' && currentLevel.controlMode === 'FULL_3DOF' && (
+              <div
+                className={`pointer-events-auto flex flex-wrap items-center justify-center gap-3 px-4 py-2 rounded-full border text-[11px] max-w-[500px] w-full transition-colors ${
+                  hud.hintActive && hud.hintDimTarget === 'roll'
+                    ? 'border-[#f0ca7d]/70 bg-[#1c1912]/80 shadow-[0_0_16px_rgba(240,202,125,0.24)]'
+                    : 'border-[#d8d3c3]/18 bg-[#0d1417]/72'
+                }`}
+              >
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-serif-cn text-[#e7dcc4]">面内滚转</span>
+                  <span className="text-[10px] text-[#8b9b9d]">右键 / Q·E</span>
+                </div>
+
+                <div className="flex items-center gap-2 flex-1 min-w-[165px]">
+                  <button
+                    type="button"
+                    onClick={() => handleStepRoll(-4)}
+                    className="px-2 h-6 rounded-full border border-[#d8d3c3]/20 text-[10px] text-[#cfc9b9] hover:border-[#ecc77a]/55 hover:text-[#f5ecd6] transition-colors whitespace-nowrap"
+                    title="逆时针滚转 (Q)"
+                  >
+                    ↺ Q
+                  </button>
+                  <input
+                    type="range"
+                    min={-90}
+                    max={90}
+                    step={1}
+                    value={rollDialValue}
+                    onChange={(e) => handleRollDialChange(Number(e.target.value))}
+                    onPointerUp={handleRollDialRelease}
+                    onMouseUp={handleRollDialRelease}
+                    onTouchEnd={handleRollDialRelease}
+                    onBlur={handleRollDialRelease}
+                    aria-label="面内滚转微调拨盘"
+                    className="zen-slider w-full cursor-ew-resize"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleStepRoll(4)}
+                    className="px-2 h-6 rounded-full border border-[#d8d3c3]/20 text-[10px] text-[#cfc9b9] hover:border-[#ecc77a]/55 hover:text-[#f5ecd6] transition-colors whitespace-nowrap"
+                    title="顺时针滚转 (E)"
+                  >
+                    E ↻
+                  </button>
+                  <span className="font-mono-num text-[10px] text-[#a7b3b1] w-10 text-right shrink-0">
+                    {hud.rollDeg > 0 ? `+${hud.rollDeg}°` : `${hud.rollDeg}°`}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Bottom-Center Signature Hairline + Diamond Ornament Whisper Bar */}
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none fixed inset-x-0 bottom-6 sm:bottom-8 z-20 flex flex-col items-center px-28 sm:px-40"
+          >
+            <div className="flex items-center justify-center gap-3 sm:gap-4 w-full max-w-[540px]">
+              {/* Left Fading Hairline + Diamond */}
+              <div aria-hidden="true" className="hidden xs:flex sm:flex items-center flex-1 min-w-[28px]">
+                <span className="block h-px flex-1 bg-gradient-to-r from-transparent to-[#d8d3c3]/35" />
+                <span className="block w-1.5 h-1.5 rotate-45 border border-[#d8d3c3]/45 ml-1" />
+              </div>
+
+              <span className="font-serif-cn text-xs sm:text-[13px] font-light tracking-[0.16em] text-[#dcd7ca]/74 whitespace-nowrap text-center">
+                {whisperCaption}
+              </span>
+
+              {/* Right Diamond + Fading Hairline */}
+              <div aria-hidden="true" className="hidden xs:flex sm:flex items-center flex-1 min-w-[28px]">
+                <span className="block w-1.5 h-1.5 rotate-45 border border-[#d8d3c3]/45 mr-1" />
+                <span className="block h-px flex-1 bg-gradient-to-l from-transparent to-[#d8d3c3]/35" />
+              </div>
             </div>
 
-            <div className="mt-4 space-y-3 text-xs">
-              <label className="flex items-center justify-between gap-3 p-3 border border-[#d6c6a5]/14 bg-[#141d22] cursor-pointer">
-                <div>
-                  <div className="font-serif-cn text-sm text-[#f0e9da]">禅意无计时模式</div>
-                  <div className="text-[11px] text-[#8d9a97] mt-0.5">
-                    隐藏计时器与三星时限，从容赏影解谜
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={userSettings.zenMode}
-                  onChange={(e) =>
-                    setUserSettings((s) => ({ ...s, zenMode: e.target.checked }))
-                  }
-                  className="w-4 h-4 accent-[#5ba696] cursor-pointer"
-                />
-              </label>
-
-              <label className="flex items-center justify-between gap-3 p-3 border border-[#d6c6a5]/14 bg-[#141d22] cursor-pointer">
-                <div>
-                  <div className="font-serif-cn text-sm text-[#f0e9da]">宽容对准容差 (+1.5°)</div>
-                  <div className="text-[11px] text-[#8d9a97] mt-0.5">
-                    放宽通关角度判定，适合触屏或轻松游玩
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={userSettings.forgivingTolerance}
-                  onChange={(e) =>
-                    setUserSettings((s) => ({ ...s, forgivingTolerance: e.target.checked }))
-                  }
-                  className="w-4 h-4 accent-[#c9a35b] cursor-pointer"
-                />
-              </label>
-
-              <div className="flex items-center justify-between gap-3 p-3 border border-[#d6c6a5]/14 bg-[#141d22]">
-                <div>
-                  <div className="font-serif-cn text-sm text-[#f0e9da]">古琴与山水声景</div>
-                  <div className="text-[11px] text-[#8d9a97] mt-0.5">
-                    {muted ? '当前已静音' : '开启中 · 随桂林景点自适应切换'}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleToggleMute}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#d6c6a5]/25 text-[#e8dfc9] hover:border-[#d6c6a5]/50 transition-colors"
-                >
-                  {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5 text-[#c8b282]" />}
-                  <span>{muted ? '已静音' : '已开启'}</span>
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between gap-3 p-3 border border-[#d6c6a5]/14 bg-[#141d22]">
-                <div>
-                  <div className="font-serif-cn text-sm text-[#f0e9da]">自定义实景画作</div>
-                  <div className="text-[11px] text-[#8d9a97] mt-0.5">
-                    上传本地摄影照片替换当前关卡的揭示实景
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSettingsOpen(false);
-                    fileInputRef.current?.click();
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#d6c6a5]/25 text-[#e8dfc9] hover:border-[#d6c6a5]/50 transition-colors shrink-0"
-                >
-                  <ImagePlus className="w-3.5 h-3.5 text-[#c8b282]" />
-                  <span>换实景图</span>
-                </button>
-              </div>
+            {/* Ultra-Fine Golden Resonance Thread (barely visible whisper when far, golden glow near alignment) */}
+            <div
+              role="progressbar"
+              aria-label="影韵契合进度"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={proximityPct}
+              className="mt-2 h-px w-36 sm:w-52 bg-[#d8d3c3]/12 overflow-hidden"
+            >
+              <div
+                className="h-full transition-all duration-200 ease-out mx-auto"
+                style={{
+                  width: `${Math.max(hud.lockedCount > 0 ? 12 : 0, proximityPct)}%`,
+                  background:
+                    hud.proximity > 0.45 || hud.lockedCount > 0
+                      ? 'linear-gradient(90deg, transparent 0%, #ecc77a 50%, transparent 100%)'
+                      : 'linear-gradient(90deg, transparent 0%, rgba(164, 196, 190, 0.7) 50%, transparent 100%)',
+                }}
+              />
             </div>
           </div>
-        </div>
-      )}
 
-      {/* 10-Level Chapter Gallery Modal ("桂林十景画册") */}
-      {chapterPickerOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="桂林十景选关画册"
-          className="fixed inset-0 z-30 flex items-center justify-center bg-[#080c0e]/84 p-4 sm:p-6 overflow-y-auto"
-          onClick={() => setChapterPickerOpen(false)}
-        >
-          <div
-            className="w-full max-w-[740px] border border-[#d6c6a5]/25 bg-[#10171b] p-5 sm:p-7 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#d6c6a5]/14">
-              <div>
-                <h2 className="font-serif-cn text-xl sm:text-2xl font-semibold text-[#f4ede0]">
-                  桂林十景 · 寻影画册
-                </h2>
-                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#9ca7a4]">
-                  <span>
-                    已点亮 <span className="font-mono-num text-[#dfd0ae]">{solvedCount}</span> / {MAIN_LEVELS.length} 处桂林名胜
-                  </span>
-                  <span aria-hidden="true" className="text-[#d6c6a5]/25">
-                    ·
-                  </span>
-                  <span>
-                    完美三星 <span className="font-mono-num text-[#dfd0ae]">{perfectCount}</span> / {MAIN_LEVELS.length}
-                  </span>
-                  <span aria-hidden="true" className="text-[#d6c6a5]/25">
-                    ·
-                  </span>
-                  <span>
-                    挑战徽章 <span className="font-mono-num text-[#dfd0ae]">{totalBadgesEarned}</span> / {totalBadgesPossible}
-                  </span>
-                </div>
-                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#7f8c89]">
-                  <span className="inline-flex items-center gap-1">
-                    <Zap className="w-3 h-3 text-[#d4b472]" />
-                    <span>神速寻影（按难度限时通关）</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Compass className="w-3 h-3 text-[#7bc2b2]" />
-                    <span>无提示通关（0次灵犀）</span>
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setChapterPickerOpen(false)}
-                aria-label="关闭画册"
-                className="flex items-center justify-center min-w-[40px] min-h-[40px] border border-[#d6c6a5]/18 text-[#b4bdb9] hover:text-white hover:border-[#d6c6a5]/40 transition-colors shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Dedicated Beginner Tutorial Prologue Banner Card */}
+          {/* Bottom-Right Twin Circular Medallions — Reset & Hint (Exact Reference Motif) */}
+          <div className="pointer-events-auto fixed right-5 bottom-4 sm:right-10 sm:bottom-6 z-20 flex items-end gap-3.5 sm:gap-4">
             <button
               type="button"
-              onClick={() => handleSelectLevel(tutorialLevel.id)}
-              className={`mt-4 w-full flex items-center justify-between gap-3 text-left px-3.5 py-2.5 border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8c399] ${
-                hud.levelId === 0
-                  ? 'border-[#8ec5d6]/60 bg-[#142a33]'
-                  : 'border-[#8ec5d6]/25 bg-[#121e24] hover:border-[#8ec5d6]/50 hover:bg-[#16272f]'
-              }`}
+              onClick={handleReset}
+              aria-label="重置"
+              title="重置初始角度 (R)"
+              className="group flex flex-col items-center gap-1.5 focus-visible:outline-none"
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="flex items-center justify-center w-8 h-8 shrink-0 border border-[#8ec5d6]/40 bg-[#102229] text-[#b4e3f2]">
-                  <GraduationCap className="w-4 h-4" />
-                </span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-serif-cn text-sm font-medium text-[#f3ece0] truncate">
-                      序章 · {tutorialLevel.title}
-                    </span>
-                    <span
-                      className={`shrink-0 px-1.5 py-0.5 text-[10px] leading-none border ${getDifficultyBadgeClass(
-                        'TUTORIAL'
-                      )}`}
-                    >
-                      新手引导
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-[#95a8ad] truncate mt-0.5">
-                    {tutorialLevel.location} · {tutorialLevel.pieceCount}枚大块浮石 · 三步交互上手寻影玩法
-                  </div>
-                </div>
-              </div>
-              <span className="shrink-0 text-[11px] text-[#b4e3f2] whitespace-nowrap">
-                {hud.levelId === 0 ? '引导中' : tutorialDone ? '重温引导 →' : '开始引导 →'}
+              <span className="flex items-center justify-center w-11 h-11 rounded-full border border-[#d8d3c3]/24 bg-[#10181b]/65 text-[#cfd8d6]/85 transition-all duration-200 group-hover:border-[#ecc77a]/60 group-hover:bg-[#182226]/80 group-hover:text-[#f6edd9] group-focus-visible:ring-1 group-focus-visible:ring-[#ecc77a]">
+                <RotateCcw className="w-[18px] h-[18px]" strokeWidth={1.5} />
+              </span>
+              <span className="text-[11px] tracking-[0.08em] text-[#92a2a4]/80 group-hover:text-[#e6dfcf] transition-colors">
+                重置
               </span>
             </button>
 
-            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[54vh] overflow-y-auto pr-1 ink-scroll">
-              {MAIN_LEVELS.map((lvl, idx) => {
-                const active = lvl.id === hud.levelId;
-                const rec = levelProgress[lvl.id];
-                const earned = rec?.stars ?? 0;
-                const hasSpeedrun = Boolean(rec?.speedrun);
-                const hasNoHint = Boolean(rec?.noHint);
-                const thumbPhoto = customPhotoUrls[lvl.id] ?? lvl.realPhotoAsset;
-
-                return (
-                  <button
-                    key={lvl.id}
-                    type="button"
-                    onClick={() => handleSelectLevel(lvl.id)}
-                    className={`flex flex-col gap-2.5 text-left px-3 py-2.5 border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8c399] ${
-                      active
-                        ? 'border-[#7ac4b2]/60 bg-[#19302e]'
-                        : 'border-[#d6c6a5]/14 bg-[#141d22] hover:border-[#d6c6a5]/35 hover:bg-[#19242a]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2.5 w-full">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {/* Visual 16:10 Plate: Real Photo when solved, subtle ink silhouette watermark when unsolved */}
-                        <div className="relative w-14 h-9 shrink-0 overflow-hidden border border-[#d6c6a5]/20 bg-[#0d1417]">
-                          {earned > 0 ? (
-                            <img
-                              src={thumbPhoto}
-                              alt={lvl.title}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <svg
-                              viewBox="0 0 160 100"
-                              aria-hidden="true"
-                              className="w-full h-full opacity-35"
-                            >
-                              <rect width="160" height="100" fill="#182226" />
-                              <path d={levelSvgPaths[lvl.id]} fill="#d6c6a5" />
-                            </svg>
-                          )}
-                          <span
-                            className={`absolute left-0.5 top-0.5 px-1 text-[9px] leading-tight font-serif-cn ${
-                              active
-                                ? 'bg-[#254944]/90 text-[#f5efe2]'
-                                : 'bg-[#0b1013]/80 text-[#d6c6a5]'
-                            }`}
-                          >
-                            {CHAPTER_NUMERALS[idx]}
-                          </span>
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="font-serif-cn text-sm font-medium text-[#f3ece0] truncate">
-                              {lvl.title}
-                            </span>
-                            <span
-                              className={`shrink-0 px-1.5 py-0.5 text-[10px] leading-none border ${getDifficultyBadgeClass(
-                                lvl.difficultyTier
-                              )}`}
-                            >
-                              {lvl.difficultyShortLabel}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2 text-[11px] text-[#9aa5a2] truncate mt-0.5">
-                            <span className="truncate">{lvl.location}</span>
-                            <span aria-hidden="true" className="text-[#d6c6a5]/25">
-                              ·
-                            </span>
-                            <span className="font-mono-num text-[10px] text-[#83918d] shrink-0">
-                              {lvl.pieceCount}枚碎片
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="shrink-0 text-right">
-                        {earned > 0 ? (
-                          <div>
-                            <div className="text-xs tracking-wider text-[#d4b472]" aria-label={`已获 ${earned} 星`}>
-                              {'★'.repeat(earned)}
-                              <span className="text-[#d6c6a5]/20">{'★'.repeat(3 - earned)}</span>
-                            </div>
-                            {rec?.bestSeconds != null && (
-                              <div className="font-mono-num text-[10px] text-[#8fa09c] mt-0.5">
-                                {formatDuration(rec.bestSeconds)}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="text-right">
-                            <div className="text-[11px] text-[#7a8683]">
-                              {active ? '寻影中' : '未入画'}
-                            </div>
-                            <div
-                              className="mt-1 flex items-center justify-end gap-0.5"
-                              aria-label={`难度 ${lvl.difficultyRank} 阶`}
-                            >
-                              {[1, 2, 3, 4].map((pip) => (
-                                <span
-                                  key={pip}
-                                  className={`inline-block w-1.5 h-1.5 ${
-                                    pip <= lvl.difficultyRank ? 'bg-[#c9a96a]' : 'bg-[#d6c6a5]/15'
-                                  }`}
-                                />
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Per-Level Achievement Badges Row */}
-                    <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#d6c6a5]/10">
-                      <span
-                        title={`神速寻影：${lvl.speedrunSec} 秒内完成拼合`}
-                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] border transition-colors ${
-                          hasSpeedrun
-                            ? 'border-[#c9a35b]/45 bg-[#292214] text-[#e6c988]'
-                            : 'border-[#d6c6a5]/10 bg-[#0e1417]/60 text-[#5d6866]'
-                        }`}
-                      >
-                        <Zap className="w-2.5 h-2.5" />
-                        <span>神速寻影</span>
-                      </span>
-
-                      <span
-                        title="无提示通关：全程未使用「灵犀」提示独立通关"
-                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] border transition-colors ${
-                          hasNoHint
-                            ? 'border-[#68b3a2]/45 bg-[#142926] text-[#a5dcd0]'
-                            : 'border-[#d6c6a5]/10 bg-[#0e1417]/60 text-[#5d6866]'
-                        }`}
-                      >
-                        <Compass className="w-2.5 h-2.5" />
-                        <span>无提示通关</span>
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            <button
+              type="button"
+              onClick={handleHint}
+              disabled={!isPlayingOrIntro || hud.hintsRemaining <= 0}
+              aria-label={`灵犀提示，剩余 ${hud.hintsRemaining} 次`}
+              title={
+                hud.hintsRemaining > 0
+                  ? `灵犀显影 (剩余 ${hud.hintsRemaining}/${hud.hintLimit} 次 · Space)：2秒剥离显影，主角度＞45°可破冰轻拨≤12°`
+                  : '本关灵犀次数已用罄'
+              }
+              className="group flex flex-col items-center gap-1.5 disabled:opacity-35 focus-visible:outline-none"
+            >
+              <span
+                className={`flex items-center justify-center w-11 h-11 rounded-full border transition-all duration-200 group-focus-visible:ring-1 group-focus-visible:ring-[#ecc77a] ${
+                  hud.hintActive
+                    ? 'border-[#f0ca7d]/75 bg-[#241f14]/80 text-[#f5d891] shadow-[0_0_18px_rgba(240,202,125,0.32)]'
+                    : 'border-[#d8d3c3]/24 bg-[#10181b]/65 text-[#cfd8d6]/85 group-hover:border-[#ecc77a]/60 group-hover:bg-[#182226]/80 group-hover:text-[#f6edd9]'
+                }`}
+              >
+                <HintBulbIcon className="w-[19px] h-[19px]" />
+              </span>
+              <span
+                className={`text-[11px] tracking-[0.08em] transition-colors whitespace-nowrap ${
+                  hud.hintActive
+                    ? 'text-[#f0ca7d]'
+                    : 'text-[#92a2a4]/80 group-hover:text-[#e6dfcf]'
+                }`}
+              >
+                {hud.hintsRemaining > 0 ? `灵犀 · 余${hud.hintsRemaining}` : '灵犀 · 已尽'}
+              </span>
+            </button>
           </div>
-        </div>
+        </>
       )}
 
-      {/* Subtle Floating Action When Admiring Revealed 3D Scroll Without Postcard Modal */}
+      {/* =====================================================================
+          ADMIRE 3D SCROLL FLOATING BAR (Postcard Hidden)
+      ===================================================================== */}
       {hud.phase === 'POSTCARD' && hidePostcardModal && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-2.5 px-3">
-          <div className="flex items-center border border-[#d8c399]/35 bg-[#0e1418]/95">
-            <button
-              type="button"
-              onClick={() => handleToggleScrollRevealMode('silhouette')}
-              className={`min-h-[40px] px-3.5 text-xs sm:text-sm font-serif-cn transition-colors whitespace-nowrap ${
-                hud.revealStage === 'silhouette'
-                  ? 'bg-[#2a4a44] text-[#f7f2e7]'
-                  : 'text-[#aeb7b4] hover:text-[#f4ede0]'
-              }`}
-            >
-              还原剪影
-            </button>
-            <button
-              type="button"
-              onClick={() => handleToggleScrollRevealMode('photo')}
-              className={`min-h-[40px] px-3.5 text-xs sm:text-sm font-serif-cn border-l border-[#d8c399]/20 transition-colors whitespace-nowrap ${
-                hud.revealStage === 'photo'
-                  ? 'bg-[#2a4a44] text-[#f7f2e7]'
-                  : 'text-[#aeb7b4] hover:text-[#f4ede0]'
-              }`}
-            >
-              桂林实景
-            </button>
+          <div className="flex items-center border border-[#d8d3c3]/25 bg-[#0e1518]/85 p-1">
+            {(
+              [
+                { id: 'silhouette', label: '剪影' },
+                { id: 'illustration', label: '绘本手绘' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handleToggleScrollRevealMode(opt.id)}
+                className={`min-h-[34px] px-3.5 text-xs sm:text-sm font-serif-cn transition-colors whitespace-nowrap ${
+                  hud.revealStage === opt.id
+                    ? 'bg-[#2a3f3c] text-[#f5efe2]'
+                    : 'text-[#9eadab] hover:text-[#f2ece0]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
           <button
             type="button"
             onClick={() => setHidePostcardModal(false)}
-            className="min-h-[40px] px-4 text-xs sm:text-sm font-serif-cn border border-[#d8c399]/40 bg-[#10181b]/95 text-[#f4ede0] hover:bg-[#1a282c] transition-colors whitespace-nowrap"
+            className="min-h-[42px] px-4 text-xs sm:text-sm font-serif-cn border border-[#d8d3c3]/28 bg-[#0e1518]/85 text-[#ece6d8] hover:border-[#ecc77a]/55 transition-colors whitespace-nowrap"
           >
             查看明信片
           </button>
           <button
             type="button"
             onClick={handleNextLevel}
-            className="min-h-[40px] px-4 text-xs sm:text-sm font-serif-cn bg-[#2e5b52] text-[#f7f2e7] hover:bg-[#386d63] transition-colors whitespace-nowrap"
+            className="min-h-[42px] px-5 rounded-full text-xs sm:text-sm font-serif-cn bg-[#d4b26c] text-[#111719] font-medium hover:bg-[#e4c685] transition-colors whitespace-nowrap"
           >
             {isTutorialLevel
               ? '开启第一关'
@@ -1173,357 +1190,224 @@ export default function App() {
         </div>
       )}
 
-      {/* Unified Collapsible Bottom Control Dock (Zero Center Viewport Occlusion; fades gently on drag) */}
-      {hud.phase !== 'POSTCARD' && (
+      {/* =====================================================================
+          10-LEVEL CHAPTER GALLERY MODAL ("桂林十景画册")
+          Harmonized with the atmospheric dark ink-mist & warm moonlight-gold palette
+      ===================================================================== */}
+      {chapterPickerOpen && (
         <div
-          className={`pointer-events-none fixed inset-x-0 bottom-3 sm:bottom-5 z-20 flex flex-col items-center px-3 transition-all duration-300 ease-out ${
-            hudFaded ? 'opacity-25' : 'opacity-100'
-          }`}
-          style={{
-            transform: dockCollapsed ? 'translateY(calc(100% - 30px))' : 'translateY(0)',
-          }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="桂林十景选关画册"
+          className="fixed inset-0 z-30 flex items-center justify-center bg-[#070b0d]/85 p-4 sm:p-6 overflow-y-auto"
+          onClick={() => setChapterPickerOpen(false)}
         >
-          {/* Floating Ephemeral Notice (Hint returned/exhausted or Reveal skip prompt) */}
-          {(hud.hintNotice || hud.phase === 'REVEAL') && !dockCollapsed && (
-            <div className="pointer-events-auto mb-2 px-3 py-1 text-[11px] border border-[#d6c6a5]/25 bg-[#0e1418]/94 text-[#e7dcc4]">
-              {hud.phase === 'REVEAL' ? (
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.skipRevealToPostcard()}
-                  className="hover:text-white transition-colors"
-                >
-                  点击画面或按空格跳过揭示 →
-                </button>
-              ) : (
-                hud.hintNotice
-              )}
-            </div>
-          )}
-
-          {/* Collapse / Expand Handle */}
-          <button
-            type="button"
-            onClick={() => setDockCollapsed((c) => !c)}
-            className="pointer-events-auto flex items-center gap-1 px-3 py-1 text-[11px] text-[#b4bdb9] border border-b-0 border-[#d6c6a5]/18 bg-[#0e1418]/92 hover:text-[#f2eadb] transition-colors"
+          <div
+            className="w-full max-w-[760px] border border-[#d8d3c3]/18 bg-[#0d1417] p-6 sm:p-8 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
           >
-            {dockCollapsed ? (
-              <>
-                <ChevronUp className="w-3 h-3" />
-                <span>展开控制栏</span>
-              </>
-            ) : (
-              <>
-                <ChevronDown className="w-3 h-3" />
-                <span>收起</span>
-              </>
-            )}
-          </button>
-
-          {/* Compact Bottom Dock Surface */}
-          <div className="pointer-events-auto w-full max-w-[640px] border border-[#d6c6a5]/18 bg-[#0e1418]/92 px-4 py-2.5 sm:px-5 sm:py-2.5">
-            {/* One-Time Mechanic Onboarding Card for Dual-Layer (L6) & Full-3DOF (L8) */}
-            {activeMechanicKey && hud.phase === 'PLAYING' && (
-              <div className="mb-2.5 pb-2.5 border-b border-[#d0884a]/30 flex items-start justify-between gap-3">
-                <div className="text-xs leading-relaxed text-[#ece2ce]">
-                  <span className="inline-block mr-1.5 px-1.5 py-0.5 text-[10px] border border-[#d0884a]/50 bg-[#2a1d13] text-[#f0c79b] font-serif-cn">
-                    {activeMechanicKey === 'DUAL_LAYER' ? '新机制 · 双层叠影' : '新机制 · 宗师三轴'}
+            <div className="flex items-start justify-between gap-4 pb-5 border-b border-[#d8d3c3]/12">
+              <div>
+                <h2 className="font-serif-cn text-xl sm:text-2xl font-normal tracking-[0.1em] text-[#f2ece0]">
+                  桂林十景 · 寻影画册
+                </h2>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#95a4a5]">
+                  <span>
+                    已点亮{' '}
+                    <span className="font-mono-num text-[#ecc77a]">{solvedCount}</span> /{' '}
+                    {MAIN_LEVELS.length} 处桂林名胜
                   </span>
-                  {activeMechanicKey === 'DUAL_LAYER'
-                    ? '本关浮石分为青石主影（左键拖拽）与青铜副影（下方「副影旋轴」滑杆、Q/E 键或右键拖拽），两层同时合拢即可入画。'
-                    : '本关解锁面内滚转（Z 轴倾角）：左键照常旋水平俯仰，用右键拖拽、Q/E 键或下方「面内滚转」步进按钮校平倾角。'}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => dismissMechanicCard(activeMechanicKey)}
-                  className="shrink-0 px-2 py-1 text-[11px] border border-[#d6c6a5]/25 text-[#d8ceb8] hover:text-white hover:border-[#d6c6a5]/50 transition-colors"
-                >
-                  知道了
-                </button>
-              </div>
-            )}
-            {/* Interactive 3-Step Beginner Tutorial Strip (Prologue Level 0 Only) */}
-            {isTutorialLevel && (hud.phase === 'INTRO' || hud.phase === 'PLAYING') && (
-              <div className="mb-2.5 pb-2.5 border-b border-[#8ec5d6]/20">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-[11px]">
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 border border-[#8ec5d6]/45 bg-[#12262e] text-[#b4e3f2] font-serif-cn">
-                      <GraduationCap className="w-3 h-3" />
-                      <span>新手引导</span>
-                    </span>
-                    <div className="flex items-center gap-1 text-[10px]">
-                      {[
-                        { num: 1, label: '拖拽旋石' },
-                        { num: 2, label: '观察聚影' },
-                        { num: 3, label: '微调入画' },
-                      ].map((s) => {
-                        const done = tutorialStep > s.num;
-                        const active = tutorialStep === s.num;
-                        return (
-                          <span
-                            key={s.num}
-                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 border transition-colors ${
-                              done
-                                ? 'border-[#68b3a2]/45 bg-[#152d29] text-[#9de0d1]'
-                                : active
-                                  ? 'border-[#d8c399]/55 bg-[#262015] text-[#f0dca9]'
-                                  : 'border-[#d6c6a5]/12 text-[#6b7774]'
-                            }`}
-                          >
-                            {done ? <Check className="w-2.5 h-2.5" /> : <span>{s.num}.</span>}
-                            <span>{s.label}</span>
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleSkipTutorial}
-                    className="text-[11px] text-[#8fa7ad] hover:text-[#f2eadb] underline underline-offset-4 transition-colors whitespace-nowrap"
-                  >
-                    跳过引导 →
-                  </button>
-                </div>
-
-                <p className="mt-1.5 text-xs text-[#e7e1d3] leading-relaxed">
-                  {tutorialStep === 1 &&
-                    '第 1 步：在画布任意空白处按住并左右 / 上下拖拽，观察左下浮石旋转时宣纸投影的变化。'}
-                  {tutorialStep === 2 &&
-                    '第 2 步：很好！继续顺着影韵增强的方向转动；到达正确位置的碎片与投影会自动锁定并高亮，可作为其余碎片的参照。'}
-                  {tutorialStep === 3 &&
-                    '第 3 步：剪影即将重合！放慢手速或轻按方向键 / WASD 微调角度，让余下碎片尽数定影入画。'}
-                </p>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2 text-[#c8c2b4] min-w-0 truncate">
-                <span className="font-serif-cn text-[#e8dfc9] whitespace-nowrap">
-                  {hud.phase === 'INTRO' && '浮石初聚 · 旋石寻影'}
-                  {hud.phase === 'SNAPPING' && '光影已合 · 剪影定格'}
-                  {hud.phase === 'REVEAL' &&
-                    (hud.revealStage === 'silhouette'
-                      ? '剪影成画 · 墨韵初显'
-                      : '水墨晕染 · 桂林实景入卷')}
-                  {hud.phase === 'PLAYING' &&
-                    (hud.lockedCount > 0 && hud.lockedCount >= hud.totalCount && hud.proximity < 1
-                      ? '影已全定 · 再微调'
-                      : hud.cueAxis === 'yaw-'
-                        ? '◀ 往左轻拨'
-                        : hud.cueAxis === 'yaw+'
-                          ? '▶ 往右轻拨'
-                          : hud.cueAxis === 'pitch-'
-                            ? '▲ 往上轻拨'
-                            : hud.cueAxis === 'pitch+'
-                              ? '▼ 往下轻拨'
-                              : hud.cueAxis === 'roll-'
-                                ? '↺ 逆时针滚转 (Q)'
-                                : hud.cueAxis === 'roll+'
-                                  ? '↻ 顺时针滚转 (E)'
-                                  : hud.cueAxis === 'layer2-'
-                                    ? '◀ 左调副影旋轴 (Q)'
-                                    : hud.cueAxis === 'layer2+'
-                                      ? '▶ 右调副影旋轴 (E)'
-                                      : hud.proximity > 0.72
-                                        ? '影韵将成 · 细微调校'
-                                        : hud.lockedCount > 0
-                                          ? '金影初定 · 续合余石'
-                                          : hud.proximity > 0.22
-                                            ? '轮廓渐明 · 顺势寻影'
-                                            : '旋石寻影')}
-                </span>
-
-                {hud.phase === 'PLAYING' && hud.totalCount > 0 && (
-                  <span
-                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] border whitespace-nowrap transition-colors ${
-                      hud.lockedCount > 0
-                        ? 'border-[#d6b668]/45 bg-[#251f13] text-[#edd08b]'
-                        : 'border-[#d6c6a5]/14 bg-[#12191d] text-[#83908d]'
-                    }`}
-                    title="到达正确位置的碎片与其投影将自动锁定并高亮"
-                  >
-                    <Lock className="w-2.5 h-2.5" />
-                    <span>已定影</span>
-                    <span className="font-mono-num">
-                      {hud.lockedCount}/{hud.totalCount}
-                    </span>
+                  <span aria-hidden="true" className="text-[#d8d3c3]/22">
+                    ·
                   </span>
-                )}
-              </div>
-
-              {!userSettings.zenMode && (
-                <div className="flex items-center gap-2.5 shrink-0 text-[#9aa4a1]">
-                  {!isTutorialLevel && (
-                    <span
-                      className="hidden sm:inline font-mono-num text-[10px] text-[#84928e]"
-                      title={`三星时限 ${formatDuration(currentLevel.star3Sec)}`}
-                    >
-                      ★★★ ≤ {formatDuration(currentLevel.star3Sec)}
-                    </span>
-                  )}
-                  <span className="font-mono-num text-[11px] text-[#cfc7b5]">
-                    {formatDuration(hud.elapsedSeconds)}
+                  <span>
+                    成就徽章{' '}
+                    <span className="font-mono-num text-[#ecc77a]">{totalBadgesEarned}</span> /{' '}
+                    {totalBadgesPossible}
                   </span>
                 </div>
-              )}
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#7a8a8c]">
+                  <span className="inline-flex items-center gap-1">
+                    <Zap className="w-3 h-3 text-[#d9b86c]" />
+                    <span>神速寻影</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Compass className="w-3 h-3 text-[#7bc2b2]" />
+                    <span>无提示通关</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Award className="w-3 h-3 text-[#d27b6f]" />
+                    <span>影韵天成</span>
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChapterPickerOpen(false)}
+                aria-label="关闭画册"
+                className="flex items-center justify-center w-10 h-10 rounded-full border border-[#d8d3c3]/18 text-[#9fadaf] hover:text-[#f4eee0] hover:border-[#ecc77a]/50 transition-colors shrink-0"
+              >
+                <X className="w-4 h-4" strokeWidth={1.5} />
+              </button>
             </div>
 
-            {/* Minimalist Ink Resonance Progress Bar */}
-            <div
-              role="progressbar"
-              aria-label="光影契合进度"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={proximityPct}
-              className="mt-1.5 h-[2px] w-full bg-[#d6c6a5]/14 overflow-hidden"
+            {/* Dedicated Beginner Tutorial Prologue Row */}
+            <button
+              type="button"
+              onClick={() => handleSelectLevel(tutorialLevel.id)}
+              className={`mt-4 w-full flex items-center justify-between gap-3 text-left px-4 py-3 border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#ecc77a]/70 ${
+                hud.levelId === 0
+                  ? 'border-[#ecc77a]/45 bg-[#162024]'
+                  : 'border-[#d8d3c3]/12 bg-[#11191d] hover:border-[#d8d3c3]/30 hover:bg-[#152024]'
+              }`}
             >
-              <div
-                className="h-full transition-all duration-150 ease-out"
-                style={{
-                  width: `${Math.max(4, proximityPct)}%`,
-                  background:
-                    hud.proximity > 0.55
-                      ? 'linear-gradient(90deg, #4b9485 0%, #dfc488 100%)'
-                      : '#588c80',
-                }}
-              />
-            </div>
-
-            {/* Contextual Multi-Layer / 3-Axis Roll Control Bar for Higher Difficulty Tiers */}
-            {hud.phase === 'PLAYING' && currentLevel.controlMode === 'DUAL_LAYER' && (
-              <div className="mt-2.5 pt-2.5 border-t border-[#d6c6a5]/12 flex flex-wrap items-center gap-2 sm:gap-3 text-[11px]">
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="font-serif-cn text-[#e4d5b6]">副影旋轴</span>
-                  <span
-                    className={`px-1 py-0.5 text-[10px] border ${
-                      hud.peaksAligned
-                        ? 'border-[#68b3a2]/45 bg-[#152d29] text-[#9de0d1]'
-                        : 'border-[#d6c6a5]/15 text-[#7f8c89]'
-                    }`}
-                  >
-                    主影{hud.peaksAligned ? '已合' : '未合'}
-                  </span>
-                  <span
-                    className={`px-1 py-0.5 text-[10px] border ${
-                      hud.layer2Aligned
-                        ? 'border-[#68b3a2]/45 bg-[#152d29] text-[#9de0d1]'
-                        : 'border-[#d6c6a5]/15 text-[#7f8c89]'
-                    }`}
-                  >
-                    副影{hud.layer2Aligned ? '已合' : '未合'}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1.5 flex-1 min-w-[170px]">
-                  <button
-                    type="button"
-                    onClick={() => handleLayer2Slider(hud.layer2Deg - 2)}
-                    className="px-1.5 py-0.5 border border-[#d6c6a5]/20 text-[#c7beaa] hover:text-white hover:border-[#d6c6a5]/45 transition-colors"
-                    title="左旋副影 (Q)"
-                  >
-                    Q
-                  </button>
-                  <input
-                    type="range"
-                    min={-70}
-                    max={70}
-                    step={0.5}
-                    value={hud.layer2Deg}
-                    onChange={(e) => handleLayer2Slider(Number(e.target.value))}
-                    aria-label="副影旋轴角度"
-                    className="w-full accent-[#c9a35b] cursor-pointer"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleLayer2Slider(hud.layer2Deg + 2)}
-                    className="px-1.5 py-0.5 border border-[#d6c6a5]/20 text-[#c7beaa] hover:text-white hover:border-[#d6c6a5]/45 transition-colors"
-                    title="右旋副影 (E)"
-                  >
-                    E
-                  </button>
-                  <span className="font-mono-num text-[10px] text-[#9aa5a2] w-9 text-right shrink-0">
-                    {hud.layer2Deg > 0 ? `+${hud.layer2Deg}°` : `${hud.layer2Deg}°`}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {hud.phase === 'PLAYING' && currentLevel.controlMode === 'FULL_3DOF' && (
-              <div className="mt-2.5 pt-2.5 border-t border-[#d6c6a5]/12 flex flex-wrap items-center gap-2 sm:gap-2.5 text-[11px]">
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="font-serif-cn text-[#e4d5b6]">面内滚转</span>
-                  <span className="text-[10px] text-[#83918d]">右键 / Q·E</span>
-                </div>
-
-                <div className="flex items-center gap-1 flex-1 min-w-[205px]">
-                  <button
-                    type="button"
-                    onClick={() => handleStepRoll(-12)}
-                    className="px-1.5 py-0.5 border border-[#d6c6a5]/18 text-[#aeb7b4] hover:text-white hover:border-[#d6c6a5]/45 transition-colors whitespace-nowrap"
-                    title="大幅逆时针滚转 (-12°)"
-                  >
-                    ↺12°
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleStepRoll(-2)}
-                    className="px-1.5 py-0.5 border border-[#d6c6a5]/25 text-[#e4d5b6] hover:text-white hover:border-[#d6c6a5]/50 transition-colors whitespace-nowrap"
-                    title="微调逆时针滚转 (Q)"
-                  >
-                    ↺ Q
-                  </button>
-                  <div className="relative flex-1 flex items-center">
-                    <input
-                      type="range"
-                      min={-90}
-                      max={90}
-                      step={1}
-                      value={rollDialValue}
-                      onChange={(e) => handleRollDialChange(Number(e.target.value))}
-                      onPointerUp={handleRollDialRelease}
-                      onMouseUp={handleRollDialRelease}
-                      onTouchEnd={handleRollDialRelease}
-                      onBlur={handleRollDialRelease}
-                      aria-label="面内滚转相对拨轮（松手回中）"
-                      title="左右拨动微调面内倾角（松手自动回中）"
-                      className="w-full zen-slider cursor-ew-resize"
-                    />
+              <div className="flex items-center gap-3.5 min-w-0">
+                <span className="font-display-serif text-xl text-[#a8d8e6] w-7 text-center shrink-0">
+                  序
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-serif-cn text-sm tracking-wide text-[#f0eae0] truncate">
+                      {tutorialLevel.title} · {getShortLandmarkName(tutorialLevel.location)}
+                    </span>
+                    <span className="text-[11px] text-[#a8d8e6]/85 shrink-0">新手引导</span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleStepRoll(2)}
-                    className="px-1.5 py-0.5 border border-[#d6c6a5]/25 text-[#e4d5b6] hover:text-white hover:border-[#d6c6a5]/50 transition-colors whitespace-nowrap"
-                    title="微调顺时针滚转 (E)"
-                  >
-                    E ↻
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleStepRoll(12)}
-                    className="px-1.5 py-0.5 border border-[#d6c6a5]/18 text-[#aeb7b4] hover:text-white hover:border-[#d6c6a5]/45 transition-colors whitespace-nowrap"
-                    title="大幅顺时针滚转 (+12°)"
-                  >
-                    12°↻
-                  </button>
+                  <div className="text-[11px] text-[#839496] truncate mt-0.5 flex items-center gap-1.5">
+                    <GraduationCap className="w-3 h-3 shrink-0 text-[#a8d8e6]/75" />
+                    <span>{tutorialLevel.pieceCount} 枚浮石 · 三步上手光影定石玩法</span>
+                  </div>
                 </div>
               </div>
-            )}
+              <span className="shrink-0 text-xs text-[#c7dce2] whitespace-nowrap">
+                {hud.levelId === 0 ? '当前引导' : tutorialDone ? '重温 →' : '开始 →'}
+              </span>
+            </button>
 
-            {/* Quiet Guidance Copy */}
-            <p className="mt-2 text-[11px] sm:text-xs leading-relaxed text-[#9ca6a3]">
-              {currentLevel.hintText}
-            </p>
+            {/* 10 Formal Landmark Chapters */}
+            <div className="ink-scroll mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[54vh] overflow-y-auto pr-1">
+              {MAIN_LEVELS.map((lvl) => {
+                const active = lvl.id === hud.levelId;
+                const rec = levelProgress[lvl.id];
+                const earned = rec?.stars ?? 0;
+                const hasSpeedrun = Boolean(rec?.speedrun);
+                const hasNoHint = Boolean(rec?.noHint);
+                const hasPerfect = Boolean(rec?.perfect);
+
+                return (
+                  <button
+                    key={lvl.id}
+                    type="button"
+                    onClick={() => handleSelectLevel(lvl.id)}
+                    className={`flex flex-col gap-2.5 text-left px-4 py-3.5 border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#ecc77a]/70 ${
+                      active
+                        ? 'border-[#ecc77a]/50 bg-[#182124]'
+                        : 'border-[#d8d3c3]/12 bg-[#11191c] hover:border-[#d8d3c3]/28 hover:bg-[#152024]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3 w-full">
+                      <div className="flex items-baseline gap-3 min-w-0">
+                        <span
+                          className={`font-display-serif text-xl leading-none shrink-0 ${
+                            active ? 'text-[#f0ca7d]' : 'text-[#8c9b9d]'
+                          }`}
+                        >
+                          {formatChapterIndex(lvl.id)}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-serif-cn text-sm tracking-wide text-[#f0eae0] truncate">
+                            {lvl.title}
+                          </div>
+                          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[#839496] truncate">
+                            <span className="truncate">{getShortLandmarkName(lvl.location)}</span>
+                            <span aria-hidden="true" className="text-[#d8d3c3]/22">
+                              ·
+                            </span>
+                            <span className={getDifficultyAccentText(lvl.difficultyTier)}>
+                              {lvl.difficultyShortLabel} · {lvl.mechanicTag}
+                            </span>
+                            <span aria-hidden="true" className="text-[#d8d3c3]/22">
+                              ·
+                            </span>
+                            <span className="font-mono-num text-[10px] shrink-0" title={`判定：${lvl.judgmentVariables.join(' + ')} | 容差 ${lvl.toleranceDeg}° | 灵犀 ${lvl.hintRule.hintLimit} 次`}>
+                              {lvl.toleranceDeg}°
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 text-right">
+                        {earned > 0 ? (
+                          <div>
+                            <div
+                              className="text-xs tracking-wider text-[#ecc77a]"
+                              aria-label={`已获 ${earned} 星`}
+                            >
+                              {'★'.repeat(earned)}
+                              <span className="text-[#d8d3c3]/18">{'★'.repeat(3 - earned)}</span>
+                            </div>
+                            {rec?.bestSeconds != null && (
+                              <div className="font-mono-num text-[10px] text-[#839496] mt-0.5">
+                                {formatDuration(rec.bestSeconds)}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span
+                            className={`text-[11px] ${active ? 'text-[#f0ca7d]' : 'text-[#6c7c7e]'}`}
+                          >
+                            {active ? '寻影中' : '未入画'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Clean Unboxed Achievement Indicators Row */}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-2 border-t border-[#d8d3c3]/10 text-[10px]">
+                      <span
+                        title={`神速寻影：${lvl.speedrunSec} 秒内完成拼合`}
+                        className={`inline-flex items-center gap-1 ${
+                          hasSpeedrun ? 'text-[#ecc77a]' : 'text-[#5a696b]'
+                        }`}
+                      >
+                        <Zap className="w-2.5 h-2.5" />
+                        <span>神速寻影</span>
+                      </span>
+                      <span
+                        title="无提示通关：全程未使用「灵犀」提示独立通关"
+                        className={`inline-flex items-center gap-1 ${
+                          hasNoHint ? 'text-[#9bd0c2]' : 'text-[#5a696b]'
+                        }`}
+                      >
+                        <Compass className="w-2.5 h-2.5" />
+                        <span>无提示</span>
+                      </span>
+                      <span
+                        title="影韵天成：获得三星完美评价"
+                        className={`inline-flex items-center gap-1 ${
+                          hasPerfect ? 'text-[#e39c90]' : 'text-[#5a696b]'
+                        }`}
+                      >
+                        <Award className="w-2.5 h-2.5" />
+                        <span>影韵天成</span>
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
 
-      {/* POSTCARD Dual Reveal Settlement Modal (Silhouette + Real Guilin Scenery Photo) */}
+      {/* =====================================================================
+          POSTCARD DUAL REVEAL MODAL (Xuan-Paper Silhouette + Real Guilin Photo)
+      ===================================================================== */}
       {showPostcard && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="postcard-title"
-          className="fixed inset-0 z-30 flex items-center justify-center bg-[#090d0f]/84 p-3 sm:p-6 overflow-y-auto"
+          className="fixed inset-0 z-30 flex items-center justify-center bg-[#070b0d]/85 p-3 sm:p-6 overflow-y-auto"
           onClick={() => setHidePostcardModal(true)}
         >
           <div
@@ -1531,124 +1415,115 @@ export default function App() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="border border-[#5c574b]/20 p-4 sm:p-6">
-              {/* Top Showcase Toolbar: Switch between Side-by-Side Dual View and Curtain Slider */}
+              {/* Top Showcase Toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3.5 border-b border-[#3b4442]/12">
                 <div className="text-xs text-[#5d6a66] flex items-center gap-1.5">
-                  <span>{currentLevel.chapter}</span>
-                  <span aria-hidden="true">·</span>
+                  <span className="font-display-serif text-sm text-[#2c3a3a]">
+                    {formatChapterIndex(currentLevel.id)}
+                  </span>
+                  <span aria-hidden="true">/</span>
                   <span>{currentLevel.location}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-[#35524b] font-medium">剪影与实景对照</span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Two-way synchronized style switcher: 剪影 / 绘本手绘 */}
                   <div className="flex items-center border border-[#2b3738]/20 bg-[#efe7d7]">
-                    <button
-                      type="button"
-                      onClick={() => setCompareMode('dual')}
-                      className={`flex items-center gap-1.5 min-h-[32px] px-2.5 text-xs transition-colors whitespace-nowrap ${
-                        compareMode === 'dual'
-                          ? 'bg-[#224740] text-[#f7f2e7]'
-                          : 'text-[#394846] hover:bg-[#2b3738]/8'
-                      }`}
-                    >
-                      <Columns2 className="w-3.5 h-3.5" />
-                      <span>双画对照</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCompareMode('slider')}
-                      className={`flex items-center gap-1.5 min-h-[32px] px-2.5 text-xs border-l border-[#2b3738]/15 transition-colors whitespace-nowrap ${
-                        compareMode === 'slider'
-                          ? 'bg-[#224740] text-[#f7f2e7]'
-                          : 'text-[#394846] hover:bg-[#2b3738]/8'
-                      }`}
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5" />
-                      <span>叠影滑观</span>
-                    </button>
+                    {(
+                      [
+                        { id: 'silhouette', label: '剪影' },
+                        { id: 'illustration', label: '绘本手绘' },
+                      ] as const
+                    ).map((opt, idx) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          handleToggleScrollRevealMode(opt.id);
+                          setCompareMode('single');
+                        }}
+                        className={`min-h-[32px] px-3 text-xs font-serif-cn transition-colors whitespace-nowrap ${
+                          idx > 0 ? 'border-l border-[#2b3738]/15' : ''
+                        } ${
+                          compareMode === 'single' && hud.revealStage === opt.id
+                            ? 'bg-[#224740] text-[#f7f2e7]'
+                            : 'text-[#394846] hover:bg-[#2b3738]/8'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
                   </div>
 
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="flex items-center gap-1 min-h-[32px] px-2.5 text-xs border border-[#2b3738]/20 text-[#394846] hover:bg-[#2b3738]/8 transition-colors whitespace-nowrap"
-                    title="上传本地桂林实景摄影照片替换当前实景"
+                    onClick={() =>
+                      setCompareMode((prev) => (prev === 'slider' ? 'single' : 'slider'))
+                    }
+                    className={`flex items-center gap-1.5 min-h-[32px] px-2.5 text-xs border border-[#2b3738]/20 transition-colors whitespace-nowrap ${
+                      compareMode === 'slider'
+                        ? 'bg-[#224740] text-[#f7f2e7] border-[#224740]'
+                        : 'text-[#394846] hover:bg-[#2b3738]/8'
+                    }`}
                   >
-                    <ImagePlus className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">换实景图</span>
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>叠影滑观</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setHidePostcardModal(true)}
-                    aria-label="收起明信片并欣赏3D卷轴"
-                    title="收起明信片 (Esc)"
-                    className="flex items-center justify-center min-w-[32px] min-h-[32px] border border-[#2b3738]/20 text-[#394846] hover:bg-[#2b3738]/10 transition-colors"
+                    aria-label="收起明信片查看 3D 卷轴"
+                    title="收起明信片 · 直接赏玩 3D 素绢画卷"
+                    className="flex items-center justify-center w-8 h-8 border border-[#2b3738]/18 text-[#465452] hover:text-[#1a2325] hover:bg-[#2b3738]/8 transition-colors"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
 
-              {/* Dual Reveal Visual Showcase */}
-              {compareMode === 'dual' ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
-                  {/* Left Plate: Restored Shadow Silhouette */}
-                  <figure className="m-0">
-                    <div className="relative aspect-[16/10] w-full overflow-hidden border border-[#2a3334]/20 bg-[#ebe3d2]">
-                      {silhouettePreviewUrl && (
-                        <img
-                          src={silhouettePreviewUrl}
-                          alt={`${currentLevel.title} — 光影还原剪影`}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                      )}
-                    </div>
-                    <figcaption className="mt-2 flex items-center justify-between text-[11px] text-[#5c6662]">
-                      <span className="font-serif-cn text-[#273436]">寻影剪影 · 投影还原</span>
-                      <span>宣纸墨影</span>
-                    </figcaption>
-                  </figure>
-
-                  {/* Right Plate: Real-Life Guilin Scenery Photograph */}
-                  <figure className="m-0">
-                    <div className="relative aspect-[16/10] w-full overflow-hidden border border-[#2a3334]/20 bg-[#e2d9c6]">
-                      {postcardPreviewUrl && (
-                        <img
-                          src={postcardPreviewUrl}
-                          alt={`${currentLevel.location} — 实景照片`}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                      )}
-                    </div>
-                    <figcaption className="mt-2 flex items-center justify-between gap-2 text-[11px] text-[#5c6662]">
-                      <span className="font-serif-cn text-[#273436] whitespace-nowrap">
-                        桂林实景 · 实景照片
-                      </span>
-                      <span className="truncate text-[10px] text-[#747e7a]" title={currentLevel.photoCredit}>
-                        {customPhotoUrls[currentLevel.id] ? currentLevel.location : currentLevel.photoCredit}
-                      </span>
-                    </figcaption>
-                  </figure>
-                </div>
+              {/* Artwork Showcase: 剪影 / 绘本手绘 OR 叠影滑观 */}
+              {compareMode === 'single' ? (
+                <figure className="m-0">
+                  <div className="relative aspect-[16/10] w-full overflow-hidden border border-[#2a3334]/20 bg-[#ebe3d2]">
+                    {hud.revealStage === 'silhouette' && silhouettePreviewUrl && (
+                      <img
+                        src={silhouettePreviewUrl}
+                        alt={`${currentLevel.title} — 光影还原剪影`}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                    {hud.revealStage === 'illustration' && illustrationPreviewUrl && (
+                      <img
+                        src={illustrationPreviewUrl}
+                        alt={`${currentLevel.title} — 绘本手绘山水`}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                  </div>
+                  <figcaption className="mt-2 flex items-center justify-between gap-2 text-[11px] text-[#5c6662]">
+                    <span className="font-serif-cn text-[#273436] whitespace-nowrap">
+                      {hud.revealStage === 'silhouette'
+                        ? '寻影剪影 · 宣纸墨影还原'
+                        : '绘本手绘 · 桂林丹青画卷'}
+                    </span>
+                    <span className="truncate text-[10px] text-[#747e7a]" title={currentLevel.location}>
+                      {currentLevel.location}
+                    </span>
+                  </figcaption>
+                </figure>
               ) : (
-                /* Interactive Curtain Reveal Slider (Drag to wipe between Silhouette & Real Photo) */
                 <div>
                   <div className="relative aspect-[16/10] w-full overflow-hidden border border-[#2a3334]/20 bg-[#e6decb] select-none">
-                    {/* Underlying Real-Life Guilin Photo */}
-                    {postcardPreviewUrl && (
+                    {illustrationPreviewUrl && (
                       <img
-                        src={postcardPreviewUrl}
-                        alt={`${currentLevel.location} — 实景照片`}
+                        src={illustrationPreviewUrl}
+                        alt={`${currentLevel.title} — 绘本手绘山水`}
                         referrerPolicy="no-referrer"
                         className="absolute inset-0 w-full h-full object-cover pointer-events-none"
                       />
                     )}
-
-                    {/* Clipped Restored Silhouette Layer on Left */}
                     {silhouettePreviewUrl && (
                       <div
                         className="absolute inset-0 overflow-hidden pointer-events-none"
@@ -1662,33 +1537,29 @@ export default function App() {
                         />
                       </div>
                     )}
-
-                    {/* Vertical Brass Hairline Divider */}
                     <div
                       aria-hidden="true"
                       className="absolute inset-y-0 w-[2px] bg-[#f5efe2] shadow-[0_0_10px_rgba(14,20,24,0.55)] pointer-events-none"
                       style={{ left: `${compareSplit}%`, transform: 'translateX(-50%)' }}
                     >
-                      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 border border-[#d8c399] bg-[#162326]/92 text-[#f4ede0] flex items-center justify-center text-xs shadow-md">
+                      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border border-[#d8c399] bg-[#162326]/92 text-[#f4ede0] flex items-center justify-center text-xs shadow-md">
                         ↔
                       </div>
                     </div>
-
-                    {/* Accessible Range Overlay for Mouse + Touch Scrubbing */}
                     <input
                       type="range"
                       min={0}
                       max={100}
                       value={compareSplit}
                       onChange={(e) => setCompareSplit(Number(e.target.value))}
-                      aria-label="拖动对比剪影与实景照片"
+                      aria-label="拖动对比剪影与绘本手绘"
                       className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize"
                     />
                   </div>
                   <div className="mt-2 flex items-center justify-between text-[11px] text-[#5c6662]">
-                    <span>← 左：还原剪影</span>
-                    <span>拖动滑块对照虚实光影</span>
-                    <span>右：桂林实景 →</span>
+                    <span>← 左：剪影</span>
+                    <span className="text-[#747e7a]">拖动滑轴对比影画重合</span>
+                    <span>右：绘本手绘 →</span>
                   </div>
                 </div>
               )}
@@ -1721,7 +1592,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Unboxed Stats Row + Earned Run Achievement Stamps */}
+              {/* Unboxed Stats Row + Earned Run Achievements */}
               <div className="mt-4 pt-4 border-t border-[#3b4442]/14 flex flex-wrap items-center justify-between gap-3 text-xs text-[#5c6662]">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                   <span>
@@ -1747,18 +1618,24 @@ export default function App() {
                     </span>
                   </span>
 
-                  {(runEarnedSpeedrun || runEarnedNoHint) && (
-                    <div className="flex flex-wrap items-center gap-1.5">
+                  {(runEarnedSpeedrun || runEarnedNoHint || runEarnedPerfect) && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
                       {runEarnedSpeedrun && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] border border-[#9f7a38]/40 bg-[#efe3c8] text-[#6d4f1c]">
-                          <Zap className="w-2.5 h-2.5" />
+                        <span className="inline-flex items-center gap-1 text-[#7d5b20]">
+                          <Zap className="w-3 h-3" />
                           <span>神速寻影</span>
                         </span>
                       )}
                       {runEarnedNoHint && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] border border-[#3a7568]/40 bg-[#dfece8] text-[#225247]">
-                          <Compass className="w-2.5 h-2.5" />
+                        <span className="inline-flex items-center gap-1 text-[#265c50]">
+                          <Compass className="w-3 h-3" />
                           <span>无提示通关</span>
+                        </span>
+                      )}
+                      {runEarnedPerfect && (
+                        <span className="inline-flex items-center gap-1 text-[#8f2e24]">
+                          <Award className="w-3 h-3" />
+                          <span>影韵天成</span>
                         </span>
                       )}
                     </div>
@@ -1770,7 +1647,7 @@ export default function App() {
                   onClick={() => setHidePostcardModal(true)}
                   className="text-xs text-[#4b6962] hover:text-[#1f3b35] underline underline-offset-4 transition-colors whitespace-nowrap"
                 >
-                  欣赏 3D 卷轴
+                  欣赏 3D 影境
                 </button>
               </div>
 

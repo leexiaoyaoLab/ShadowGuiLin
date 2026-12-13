@@ -1,14 +1,27 @@
-import guilin00Photo from './assets/photos/guilin_00.jpg';
-import guilin01Photo from './assets/photos/guilin_01.jpg';
-import guilin02Photo from './assets/photos/guilin_02.jpg';
-import guilin03Photo from './assets/photos/guilin_03.jpg';
-import guilin04Photo from './assets/photos/guilin_04.jpg';
-import guilin05Photo from './assets/photos/guilin_05.jpg';
-import guilin06Photo from './assets/photos/guilin_06.jpg';
-import guilin07Photo from './assets/photos/guilin_07.jpg';
-import guilin08Photo from './assets/photos/guilin_08.jpg';
-import guilin09Photo from './assets/photos/guilin_09.jpg';
-import guilin10Photo from './assets/photos/guilin_10.jpg';
+// Raw reference photos remain on disk under ./assets/photos/ & ./assets/images/ solely as
+// offline AI-illustration reference material and are intentionally never imported into the client bundle.
+import inkBg00 from './assets/images/ink_bg_00_1796190171940.jpg';
+import inkBg01 from './assets/images/ink_bg_01_1796190172660.jpg';
+import inkBg02 from './assets/images/ink_bg_02_1796190174691.jpg';
+import inkBg03 from './assets/images/ink_bg_03_1796190176570.jpg';
+import inkBg04 from './assets/images/ink_bg_04_1796190179602.jpg';
+import inkBg05 from './assets/images/ink_bg_05_1796190178297.jpg';
+import inkBg06 from './assets/images/ink_bg_06_1796190499488.jpg';
+import inkBg07 from './assets/images/ink_bg_07_1796190500525.jpg';
+import inkBg08 from './assets/images/ink_bg_camel_hill_1796752816465.jpg';
+import inkBg09 from './assets/images/ink_bg_09_1796190505665.jpg';
+import inkBg10 from './assets/images/ink_bg_10_1796190506097.jpg';
+import illus00 from './assets/images/illus_00_prologue_1796755729805.jpg';
+import illus01 from './assets/images/illus_01_elephant_1796755005121.jpg';
+import illus02 from './assets/images/illus_02_xingping_1796755007425.jpg';
+import illus03 from './assets/images/illus_03_moon_hill_1796755009807.jpg';
+import illus04 from './assets/images/illus_04_pagodas_1796755006847.jpg';
+import illus05 from './assets/images/illus_05_xiaoyao_1796755011095.jpg';
+import illus06 from './assets/images/illus_06_alley_1796755012284.jpg';
+import illus07 from './assets/images/illus_07_south_gate_1796755731347.jpg';
+import illus08 from './assets/images/illus_08_camel_hill_1796755732551.jpg';
+import illus09 from './assets/images/illus_09_prince_city_1796755733338.jpg';
+import illus10 from './assets/images/illus_10_fuli_bridge_1796755732491.jpg';
 import { DIFFICULTY_SPECS, DifficultyTier, fractureLevelPieces } from './fragmentDifficulty';
 
 export type ControlMode = 'SINGLE_2DOF' | 'DUAL_LAYER' | 'FULL_3DOF';
@@ -28,6 +41,38 @@ export interface SilhouettePieceDef {
   bevelSize?: number;
 }
 
+export interface LightTiltRule {
+  enabled: boolean;
+  /** Initial lantern elevation offset in [-0.75, 0.75] */
+  initialTiltY: number;
+  /** Target lantern elevation offset in [-0.75, 0.75] where perspective rays converge 1:1 */
+  targetTiltY: number;
+  /** Angular error equivalent (deg) per 1.0 unit of |lightTiltY - targetTiltY| */
+  scaleDeg: number;
+  /** Atmospheric beam mood */
+  mood?: 'moonlit' | 'dusk';
+}
+
+export interface DualLayerRule {
+  /** Target secondary layer rotation angle (deg) */
+  targetLayer2Deg: number;
+  /** Simultaneous lock ("同帧合契"): forbid permanent single-layer lock until both layers converge */
+  requireSimultaneousLock: boolean;
+}
+
+export interface HintRule {
+  /** Per-run 灵犀 trigger quota (3 early, 2 mid, 1 late/master) */
+  hintLimit: number;
+  /** Duration in seconds for the 「剥离显影」 visual focus cue */
+  revealDurationSec: number;
+  /** Primary angular error threshold (deg) required before 「破冰拨向」 activates */
+  icebreakerThresholdDeg: number;
+  /** Maximum degrees moved in a single icebreaker trigger */
+  maxIcebreakerNudgeDeg: number;
+  /** Safety floor above toleranceDeg: icebreaker never reduces error below toleranceDeg + floorMarginDeg */
+  floorMarginDeg: number;
+}
+
 export interface LevelConfig {
   id: number;
   chapter: string;
@@ -41,7 +86,16 @@ export interface LevelConfig {
   difficultyLabel: string;
   difficultyShortLabel: string;
   difficultyRank: 0 | 1 | 2 | 3 | 4;
+  /** Base tier tolerance before multi-variable compensation */
+  baseToleranceDeg: number;
+  /** Final judgment tolerance = baseToleranceDeg + min(1.2, extraDimCount * 0.5) */
   toleranceDeg: number;
+  /** Participating judgment variables listed explicitly for HUD & rules transparency */
+  judgmentVariables: string[];
+  /** Number of extra dimensions beyond primary 2DOF orientation */
+  extraDimCount: number;
+  /** Short mechanic tag for gallery & HUD */
+  mechanicTag: string;
   pieceCount: number;
   depthSpread: number;
   speedrunSec: number;
@@ -50,10 +104,16 @@ export interface LevelConfig {
   initialEulerDeg: [number, number, number];
   /** Optional secondary layer offset for dual-layer levels */
   initialLayer2Deg?: number;
-  /** Authentic public-repository Guilin landmark photograph (16:10 bundled asset) */
-  realPhotoAsset: string;
-  /** Public repository photo attribution (Wikimedia Commons author & license) */
-  photoCredit: string;
+  /** Level-driven lantern vertical tilt rule */
+  lightRule?: LightTiltRule;
+  /** Level-driven dual-layer simultaneous lock rule */
+  dualLayerRule?: DualLayerRule;
+  /** Level-driven 灵犀 hint quota & icebreaker parameters */
+  hintRule: HintRule;
+  /** Bespoke AI-generated hand-drawn Guilin storybook illustration (16:9 bundled asset) */
+  illustrationAsset: string;
+  /** Optional bespoke dark Chinese sumi-ink wash painting backdrop */
+  inkBackdropAsset?: string;
   hintText: string;
   /** Finely fractured, depth-dispersed 3D gameplay shards */
   pieces: SilhouettePieceDef[];
@@ -598,156 +658,117 @@ const LEVEL_2_PIECES: SilhouettePieceDef[] = [
 ];
 
 // ============================================================================
-// LEVEL 3: 《画山神骏》 漓江 · 九马画山
-// Photo: Wikimedia Commons "漓江九马画山 - panoramio.jpg"
-// Iconic left thumb spire (u=0.215), central Nine Horses Fresco cliff
-// (u=0.32..0.72), distant right karst spires, and two Li River cruise boats.
 // ============================================================================
+// LEVEL 3: 《明月穿峰》 阳朔 · 月亮山 (Moon Hill — Iconic Circular Mountain Arch)
+// Pure 3D volumetric silhouette: towering karst peak pierced cleanly by a crisp
+// circular natural stone moon arch at (0.504, 0.578), flanked by Yangshuo peaks.
+// ============================================================================
+const L3_MOON_CX = 0.504;
+const L3_MOON_CY = 0.578;
+const L3_MOON_RX = 0.036;
+const L3_MOON_RY = 0.048;
+
 const LEVEL_3_PIECES: SilhouettePieceDef[] = [
-  // Far-left steep karst shoulder
+  // Far-left Yangshuo valley karst peaks
   {
-    id: 'l3_far_left_peak',
-    depthFactor: -0.84,
+    id: 'l3_far_left_peaks',
+    depthFactor: -0.82,
+    thickness: 0.22,
+    material: 'slate',
+    points: [
+      [0.000, 0.422],
+      [0.000, 0.625],
+      [0.042, 0.635],
+      [0.072, 0.580],
+      [0.104, 0.628],
+      [0.146, 0.618],
+      [0.185, 0.542],
+      [0.214, 0.422],
+    ],
+  },
+  // Moon Hill — Upper-Left Summit Arch (frames upper-left quarter of circular Moon Hole)
+  {
+    id: 'l3_moon_crown_left',
+    depthFactor: 0.84,
+    thickness: 0.28,
+    material: 'bronze',
+    points: [
+      [0.392, L3_MOON_CY - 0.004],
+      [0.410, 0.688],
+      [0.448, 0.768],
+      [0.482, 0.820],
+      [L3_MOON_CX + 0.004, 0.824],
+      [L3_MOON_CX + 0.004, L3_MOON_CY + L3_MOON_RY],
+      ...arcPoints(L3_MOON_CX, L3_MOON_CY, L3_MOON_RX, L3_MOON_RY, 90, 180, 10),
+      [L3_MOON_CX - L3_MOON_RX, L3_MOON_CY - 0.004],
+    ],
+  },
+  // Moon Hill — Upper-Right Summit Arch (frames upper-right quarter of circular Moon Hole)
+  {
+    id: 'l3_moon_crown_right',
+    depthFactor: -0.64,
+    thickness: 0.28,
+    material: 'slate',
+    points: [
+      [L3_MOON_CX - 0.004, L3_MOON_CY + L3_MOON_RY],
+      [L3_MOON_CX - 0.004, 0.824],
+      [0.538, 0.812],
+      [0.588, 0.728],
+      [0.642, 0.642],
+      [0.668, L3_MOON_CY - 0.004],
+      [L3_MOON_CX + L3_MOON_RX, L3_MOON_CY - 0.004],
+      ...arcPoints(L3_MOON_CX, L3_MOON_CY, L3_MOON_RX, L3_MOON_RY, 0, 90, 10),
+    ],
+  },
+  // Moon Hill — Left Shoulder Peak & Lower-Left Cliff (frames lower-left quarter of Moon Hole)
+  {
+    id: 'l3_moon_flank_left',
+    depthFactor: -0.46,
     thickness: 0.27,
     material: 'slate',
     points: [
-      [0.000, 0.375],
-      [0.000, 0.845],
-      [0.025, 0.854],
-      [0.052, 0.805],
-      [0.088, 0.800],
-      [0.106, 0.785],
-      [0.136, 0.665],
-      [0.145, 0.375],
+      [0.264, 0.345],
+      [0.304, 0.498],
+      [0.338, 0.642],
+      [0.368, 0.676],
+      [0.402, 0.658],
+      [0.402, L3_MOON_CY + 0.004],
+      [L3_MOON_CX - L3_MOON_RX, L3_MOON_CY + 0.004],
+      ...arcPoints(L3_MOON_CX, L3_MOON_CY, L3_MOON_RX, L3_MOON_RY, 180, 270, 10),
+      [L3_MOON_CX + 0.004, 0.286],
+      [0.345, 0.295],
     ],
   },
-  // Iconic towering left karst thumb spire (u=0.215, v=0.768)
+  // Moon Hill — Right Lower Precipice & Base (frames lower-right quarter of Moon Hole)
   {
-    id: 'l3_left_spire',
-    depthFactor: 0.72,
-    thickness: 0.26,
+    id: 'l3_moon_flank_right',
+    depthFactor: 0.68,
+    thickness: 0.27,
     material: 'bronze',
     points: [
-      [0.132, 0.375],
-      [0.135, 0.672],
-      [0.158, 0.678],
-      [0.176, 0.672],
-      [0.195, 0.742],
-      [0.210, 0.768],
-      [0.228, 0.760],
-      [0.246, 0.675],
-      [0.282, 0.595],
-      [0.312, 0.525],
-      [0.322, 0.375],
+      [L3_MOON_CX - 0.004, 0.286],
+      [L3_MOON_CX - 0.004, L3_MOON_CY - L3_MOON_RY],
+      ...arcPoints(L3_MOON_CX, L3_MOON_CY, L3_MOON_RX, L3_MOON_RY, 270, 360, 10),
+      [L3_MOON_CX + L3_MOON_RX, L3_MOON_CY + 0.004],
+      [0.668, L3_MOON_CY + 0.004],
+      [0.696, 0.495],
+      [0.734, 0.352],
+      [0.652, 0.302],
     ],
   },
-  // Nine Horses Fresco Cliff — Left Shoulder
+  // Far-right Yangshuo karst peaks
   {
-    id: 'l3_fresco_left',
-    depthFactor: -0.48,
-    thickness: 0.28,
-    material: 'slate',
-    points: [
-      [0.312, 0.375],
-      [0.312, 0.528],
-      [0.345, 0.612],
-      [0.365, 0.652],
-      [0.398, 0.648],
-      [0.418, 0.635],
-      [0.425, 0.375],
-    ],
-  },
-  // Nine Horses Fresco Cliff — Central Pinnacle Crest
-  {
-    id: 'l3_fresco_center',
-    depthFactor: 0.88,
-    thickness: 0.30,
-    material: 'bronze',
-    points: [
-      [0.412, 0.375],
-      [0.412, 0.642],
-      [0.440, 0.698],
-      [0.464, 0.738],
-      [0.484, 0.722],
-      [0.506, 0.692],
-      [0.535, 0.682],
-      [0.548, 0.662],
-      [0.548, 0.375],
-    ],
-  },
-  // Nine Horses Fresco Cliff — Right Mottled Cliff Wall
-  {
-    id: 'l3_fresco_right',
-    depthFactor: -0.70,
-    thickness: 0.28,
-    material: 'bronze',
-    points: [
-      [0.538, 0.375],
-      [0.538, 0.668],
-      [0.558, 0.684],
-      [0.580, 0.652],
-      [0.610, 0.630],
-      [0.638, 0.648],
-      [0.662, 0.625],
-      [0.682, 0.622],
-      [0.704, 0.525],
-      [0.728, 0.492],
-      [0.728, 0.375],
-    ],
-  },
-  // Distant misty karst spires along right horizon
-  {
-    id: 'l3_distant_right_peaks',
-    depthFactor: 0.50,
+    id: 'l3_far_right_peaks',
+    depthFactor: 0.48,
     thickness: 0.21,
     material: 'slate',
     points: [
-      [0.718, 0.372],
-      [0.722, 0.495],
-      [0.752, 0.468],
-      [0.766, 0.492],
-      [0.785, 0.468],
-      [0.812, 0.530],
-      [0.836, 0.502],
-      [0.866, 0.528],
-      [0.888, 0.505],
-      [0.904, 0.465],
-      [0.925, 0.514],
-      [0.946, 0.510],
-      [0.978, 0.582],
-      [1.000, 0.592],
-      [1.000, 0.372],
-    ],
-  },
-  // Li River Tour Boats gliding in the left channel
-  {
-    id: 'l3_boat_left',
-    depthFactor: -0.32,
-    thickness: 0.16,
-    material: 'bronze',
-    bevelSize: 0.006,
-    points: [
-      [0.114, 0.354],
-      [0.175, 0.354],
-      [0.172, 0.386],
-      [0.145, 0.388],
-      [0.125, 0.378],
-      [0.114, 0.365],
-    ],
-  },
-  {
-    id: 'l3_boat_right',
-    depthFactor: 0.92,
-    thickness: 0.16,
-    material: 'bronze',
-    bevelSize: 0.006,
-    points: [
-      [0.202, 0.338],
-      [0.240, 0.338],
-      [0.238, 0.384],
-      [0.228, 0.396],
-      [0.214, 0.396],
-      [0.204, 0.384],
+      [0.835, 0.422],
+      [0.862, 0.562],
+      [0.902, 0.598],
+      [0.946, 0.654],
+      [1.000, 0.678],
+      [1.000, 0.422],
     ],
   },
 ];
@@ -1482,146 +1503,122 @@ const LEVEL_7_PIECES: SilhouettePieceDef[] = [
 ];
 
 // ============================================================================
-// LEVEL 8: 《千年古榕》 阳朔 · 大榕树
-// Photo: Wikimedia Commons "大榕树景区-大榕树 - panoramio.jpg" (CC BY-SA 3.0)
-// Colossal millennium Big Banyan Tree dome spanning u=0.265..0.885 framed by
-// sheer Yangshuo karst peaks on left (u=0.00..0.19) and right (u=0.87..1.00).
+// ============================================================================
+// LEVEL 8: 《驼峰卧翠》 七星公园 · 骆驼山 (Camel Hill — Iconic Two-Humped Silhouette)
+// Pure 3D volumetric silhouette: unmistakable camel head & curved neck on the left,
+// two sculpted karst humps across center, and natural stone tail arch on the right.
 // ============================================================================
 const LEVEL_8_PIECES: SilhouettePieceDef[] = [
-  // Left sheer Yangshuo karst peak & treeline
+  // Left camel head, snout, crown & raised curved neck (u=0.180..0.335)
   {
-    id: 'l8_left_karst_peak',
-    depthFactor: -0.82,
-    thickness: 0.24,
-    material: 'slate',
-    points: [
-      [0.000, 0.295],
-      [0.000, 0.542],
-      [0.056, 0.595],
-      [0.088, 0.618],
-      [0.106, 0.585],
-      [0.118, 0.448],
-      [0.186, 0.355],
-      [0.245, 0.345],
-      [0.245, 0.295],
-    ],
-  },
-  // Left karst dome & bamboo spires rising behind banyan canopy
-  {
-    id: 'l8_banyan_left_spire',
-    depthFactor: 0.72,
-    thickness: 0.25,
+    id: 'l8_camel_head_neck',
+    depthFactor: 0.86,
+    thickness: 0.26,
     material: 'bronze',
     points: [
-      [0.265, 0.305],
-      [0.298, 0.425],
-      [0.312, 0.515],
-      [0.336, 0.618],
-      [0.356, 0.630],
-      [0.388, 0.585],
-      [0.415, 0.665],
-      [0.436, 0.668],
-      [0.452, 0.605],
-      [0.452, 0.295],
+      [0.184, 0.260],
+      [0.206, 0.388],
+      [0.224, 0.488],
+      [0.226, 0.560],
+      [0.214, 0.592],
+      [0.186, 0.598],
+      [0.181, 0.622],
+      [0.194, 0.656],
+      [0.226, 0.664],
+      [0.246, 0.686],
+      [0.280, 0.682],
+      [0.298, 0.648],
+      [0.310, 0.592],
+      [0.304, 0.526],
+      [0.332, 0.496],
+      [0.336, 0.260],
     ],
   },
-  // Central lush umbrella canopy — mid-left mass
+  // Front camel hump & left-center torso (u=0.324..0.562)
   {
-    id: 'l8_canopy_mid_left',
-    depthFactor: -0.48,
+    id: 'l8_front_hump',
+    depthFactor: -0.74,
     thickness: 0.28,
     material: 'slate',
     points: [
-      [0.440, 0.295],
-      [0.440, 0.625],
-      [0.468, 0.648],
-      [0.502, 0.588],
-      [0.545, 0.602],
-      [0.585, 0.602],
-      [0.585, 0.295],
+      [0.324, 0.260],
+      [0.324, 0.500],
+      [0.354, 0.548],
+      [0.386, 0.622],
+      [0.422, 0.692],
+      [0.452, 0.710],
+      [0.486, 0.696],
+      [0.520, 0.625],
+      [0.556, 0.552],
+      [0.562, 0.260],
     ],
   },
-  // Central-right towering banyan crown dome
+  // Rear camel hump rising cleanly from central saddle dip (u=0.552..0.752)
   {
-    id: 'l8_canopy_mid_right',
-    depthFactor: 0.86,
+    id: 'l8_rear_hump',
+    depthFactor: 0.68,
     thickness: 0.29,
     material: 'bronze',
     points: [
-      [0.574, 0.295],
-      [0.574, 0.608],
-      [0.608, 0.630],
-      [0.658, 0.615],
-      [0.715, 0.595],
-      [0.730, 0.295],
+      [0.552, 0.260],
+      [0.552, 0.550],
+      [0.588, 0.586],
+      [0.618, 0.652],
+      [0.648, 0.708],
+      [0.684, 0.696],
+      [0.720, 0.638],
+      [0.746, 0.576],
+      [0.752, 0.260],
     ],
   },
-  // Right sweeping banyan boughs
+  // Camel rear rump & iconic curved stone tail arch on the right (u=0.742..0.838)
   {
-    id: 'l8_canopy_far_right',
-    depthFactor: -0.68,
-    thickness: 0.26,
+    id: 'l8_camel_rump_tail',
+    depthFactor: -0.52,
+    thickness: 0.25,
     material: 'slate',
     points: [
-      [0.718, 0.295],
-      [0.718, 0.595],
-      [0.752, 0.588],
-      [0.798, 0.542],
-      [0.836, 0.492],
-      [0.868, 0.495],
-      [0.878, 0.352],
-      [0.878, 0.295],
+      [0.742, 0.260],
+      [0.742, 0.580],
+      [0.785, 0.540],
+      [0.818, 0.488],
+      [0.834, 0.420],
+      [0.836, 0.345],
+      [0.822, 0.345],
+      [0.820, 0.402],
+      [0.806, 0.428],
+      [0.800, 0.372],
+      [0.810, 0.260],
     ],
   },
-  // Under-canopy gnarled trunk & aerial root pillars (carving subtle openings along base)
+  // Low Seven Star Park willow grove framing the left meadow base
   {
-    id: 'l8_trunk_pillars_left',
-    depthFactor: 0.42,
-    thickness: 0.22,
-    material: 'bronze',
-    points: [
-      [0.320, 0.262],
-      [0.320, 0.305],
-      [0.475, 0.305],
-      [0.475, 0.262],
-      [0.440, 0.262],
-      [0.440, 0.285],
-      [0.365, 0.285],
-      [0.365, 0.262],
-    ],
-  },
-  {
-    id: 'l8_trunk_pillars_right',
+    id: 'l8_park_grove_left',
     depthFactor: -0.34,
-    thickness: 0.22,
-    material: 'bronze',
-    points: [
-      [0.500, 0.262],
-      [0.500, 0.305],
-      [0.665, 0.305],
-      [0.665, 0.262],
-      [0.628, 0.262],
-      [0.628, 0.286],
-      [0.545, 0.286],
-      [0.545, 0.262],
-    ],
-  },
-  // Right twin Yangshuo karst peaks on horizon
-  {
-    id: 'l8_right_karst_peaks',
-    depthFactor: 0.62,
     thickness: 0.20,
     material: 'slate',
     points: [
-      [0.868, 0.295],
-      [0.868, 0.425],
-      [0.892, 0.504],
-      [0.905, 0.486],
-      [0.928, 0.522],
-      [0.955, 0.500],
-      [0.985, 0.482],
-      [1.000, 0.442],
-      [1.000, 0.295],
+      [0.000, 0.235],
+      [0.000, 0.325],
+      [0.052, 0.338],
+      [0.112, 0.312],
+      [0.168, 0.328],
+      [0.194, 0.235],
+    ],
+  },
+  // Low Seven Star Park lakeside trees framing the right meadow base
+  {
+    id: 'l8_park_grove_right',
+    depthFactor: 0.42,
+    thickness: 0.20,
+    material: 'slate',
+    points: [
+      [0.804, 0.235],
+      [0.832, 0.328],
+      [0.888, 0.305],
+      [0.946, 0.334],
+      [1.000, 0.352],
+      [1.000, 0.235],
     ],
   },
 ];
@@ -1945,14 +1942,25 @@ interface RawLevelSeed {
   description: string;
   controlMode: ControlMode;
   difficultyTier: DifficultyTier;
+  mechanicTag: string;
   initialEulerDeg: [number, number, number];
   initialLayer2Deg?: number;
   layer2SourceIds?: string[];
-  anchorSourceIds?: string[];
-  realPhotoAsset: string;
-  photoCredit: string;
+  lightRule?: LightTiltRule;
+  dualLayerRule?: DualLayerRule;
+  hintLimit: number;
+  illustrationAsset: string;
+  inkBackdropAsset?: string;
   hintText: string;
   rawPieces: SilhouettePieceDef[];
+}
+
+export function computeCompensatedTolerance(
+  baseToleranceDeg: number,
+  extraDimCount: number
+): number {
+  const compensation = Math.min(1.2, Math.max(0, extraDimCount) * 0.5);
+  return Number((baseToleranceDeg + compensation).toFixed(2));
 }
 
 function buildLevel(seed: RawLevelSeed): LevelConfig {
@@ -1961,9 +1969,28 @@ function buildLevel(seed: RawLevelSeed): LevelConfig {
     seed.id,
     seed.rawPieces,
     seed.difficultyTier,
-    seed.layer2SourceIds,
-    seed.anchorSourceIds
+    seed.layer2SourceIds
   );
+
+  const judgmentVariables: string[] = ['主视角(2DOF)'];
+  let extraDimCount = 0;
+
+  if (seed.controlMode === 'FULL_3DOF') {
+    judgmentVariables.push('面内滚转');
+    extraDimCount += 1;
+  }
+  if (seed.controlMode === 'DUAL_LAYER') {
+    judgmentVariables.push(
+      seed.dualLayerRule?.requireSimultaneousLock ? '副影(同帧合契)' : '副影'
+    );
+    extraDimCount += 1;
+  }
+  if (seed.lightRule?.enabled) {
+    judgmentVariables.push('月灯仰角');
+    extraDimCount += 1;
+  }
+
+  const toleranceDeg = computeCompensatedTolerance(spec.toleranceDeg, extraDimCount);
 
   return {
     id: seed.id,
@@ -1978,7 +2005,11 @@ function buildLevel(seed: RawLevelSeed): LevelConfig {
     difficultyLabel: spec.label,
     difficultyShortLabel: spec.shortLabel,
     difficultyRank: spec.rank,
-    toleranceDeg: spec.toleranceDeg,
+    baseToleranceDeg: spec.toleranceDeg,
+    toleranceDeg,
+    judgmentVariables,
+    extraDimCount,
+    mechanicTag: seed.mechanicTag,
     pieceCount: fractured.totalShardCount,
     depthSpread: spec.depthSpread,
     speedrunSec: spec.speedrunSec,
@@ -1986,8 +2017,17 @@ function buildLevel(seed: RawLevelSeed): LevelConfig {
     star2Sec: spec.star2Sec,
     initialEulerDeg: seed.initialEulerDeg,
     initialLayer2Deg: seed.initialLayer2Deg,
-    realPhotoAsset: seed.realPhotoAsset,
-    photoCredit: seed.photoCredit,
+    lightRule: seed.lightRule,
+    dualLayerRule: seed.dualLayerRule,
+    hintRule: {
+      hintLimit: seed.hintLimit,
+      revealDurationSec: 2.0,
+      icebreakerThresholdDeg: 45,
+      maxIcebreakerNudgeDeg: 12,
+      floorMarginDeg: 2.0,
+    },
+    illustrationAsset: seed.illustrationAsset,
+    inkBackdropAsset: seed.inkBackdropAsset,
     hintText: seed.hintText,
     pieces: fractured.pieces,
     layer2Pieces: fractured.layer2Pieces,
@@ -2006,9 +2046,11 @@ export const LEVELS: LevelConfig[] = [
     description: '新手引导序章：薄暮下的漓江水波如镜，渔翁立于竹筏撒网，远处喀斯特峰峦层叠，由此开启寻影之旅。',
     controlMode: 'SINGLE_2DOF',
     difficultyTier: 'TUTORIAL',
+    mechanicTag: '双轴基础',
     initialEulerDeg: [16, -46, 0],
-    realPhotoAsset: guilin00Photo,
-    photoCredit: 'Wikimedia Commons · Rod Waddington (CC BY-SA 2.0)',
+    hintLimit: 3,
+    illustrationAsset: illus00,
+    inkBackdropAsset: inkBg00,
     hintText: '新手引导 · 按住画布左右/上下拖拽旋转浮石（或按方向键微调），令群峰与竹筏剪影在卷轴上重合',
     rawPieces: LEVEL_0_PIECES,
   }),
@@ -2022,92 +2064,76 @@ export const LEVELS: LevelConfig[] = [
     description: '漓江与桃花江汇流之处，山形酷似巨象伸鼻汲饮江水，鼻身之间天然拱洞如半轮明月映入碧波。',
     controlMode: 'SINGLE_2DOF',
     difficultyTier: 'NOVICE',
-    initialEulerDeg: [44, -66, 0],
-    anchorSourceIds: ['l1_cave_arch'],
-    realPhotoAsset: guilin01Photo,
-    photoCredit: 'Wikimedia Commons · xiquinhosilva (CC BY 2.0)',
-    hintText: '入门双轴 · 拖拽旋转浮石（方向键 / WASD 精细步进），以拱洞弧影为锚点令碎影归位',
+    mechanicTag: '双轴独立',
+    initialEulerDeg: [48, -72, 0],
+    hintLimit: 3,
+    illustrationAsset: illus01,
+    inkBackdropAsset: inkBg01,
+    hintText: '入门双轴 · 拖拽旋转浮石（方向键 / WASD 微调），令散落碎影在宣纸上归位成画',
     rawPieces: LEVEL_1_PIECES,
   }),
   buildLevel({
     id: 2,
     chapter: '第二关',
-    title: '渔舟唱晚',
+    title: '斜阳映峰',
     location: '漓江 · 兴坪佳境',
     poem: '江作青罗带，山如碧玉篸。',
     poemAuthor: '唐 · 韩愈《送桂州严大夫》',
-    description: '兴坪黄布倒影处奇峰罗列、石笋擎天，二十元人民币背后的经典山水画卷于江波舟影间徐徐展开。',
+    description: '初识「月灯仰角」：兴坪群峰主影已近正位，然暮色斜照导致前后山峦投影上下错位，轻拨左侧「月灯仰角」令诸峰影齐平。',
     controlMode: 'SINGLE_2DOF',
     difficultyTier: 'NOVICE',
-    initialEulerDeg: [-49, 71, 0],
-    anchorSourceIds: ['l2_standing_pillar', 'l2_right_peak_apex'],
-    realPhotoAsset: guilin02Photo,
-    photoCredit: 'Wikimedia Commons · Chinatravelsavvy (CC BY-SA 3.0)',
-    hintText: '入门双轴 · 拖拽旋转浮石（方向键 / WASD 精细步进），借孤峰石笋与舟影定准群峰',
+    mechanicTag: '灯角引入',
+    initialEulerDeg: [-9, 13, 0],
+    lightRule: {
+      enabled: true,
+      initialTiltY: 0.56,
+      targetTiltY: -0.18,
+      scaleDeg: 28,
+      mood: 'dusk',
+    },
+    hintLimit: 3,
+    illustrationAsset: illus02,
+    inkBackdropAsset: inkBg02,
+    hintText: '灯角引入 · 先微调主视角，再拖动左侧「月灯仰角」（或 [ / ]、Alt+拖拽）改变光源俯仰，令错位山影上下合拢',
     rawPieces: LEVEL_2_PIECES,
   }),
   buildLevel({
     id: 3,
     chapter: '第三关',
-    title: '画山神骏',
-    location: '漓江 · 九马画山',
-    poem: '自古山如画，如今画似山。马图呈九首，奇物在人间。',
-    poemAuthor: '清 · 漓江题壁咏',
-    description: '百丈临江绝壁五色斑驳，细观石纹起伏，宛若群骏凌空嘶鸣、腾跃于烟云峭壁与碧波之间。',
+    title: '明月穿峰',
+    location: '阳朔 · 月亮山',
+    poem: '山峰凿破一轮月，晴空透碧照田畴。',
+    poemAuthor: '阳朔十里画廊题咏',
+    description: '阳朔奇峰拔地而起，山腹之中天然贯穿一轮浑圆石拱明月洞；需先定山势朝向，再调月灯仰角令明月拱洞合拢成圆。',
     controlMode: 'SINGLE_2DOF',
     difficultyTier: 'ADEPT',
-    initialEulerDeg: [51, -80, 0],
-    anchorSourceIds: ['l3_left_spire'],
-    realPhotoAsset: guilin03Photo,
-    photoCredit: 'Wikimedia Commons · landagent (CC BY-SA 3.0)',
-    hintText: '进阶细碎 · 景深拉远，可先寻左侧高耸石柱为参照，顺着方向提示旋石合影',
+    mechanicTag: '双轴＋灯角',
+    initialEulerDeg: [56, -96, 0],
+    lightRule: {
+      enabled: true,
+      initialTiltY: -0.52,
+      targetTiltY: 0.20,
+      scaleDeg: 28,
+      mood: 'moonlit',
+    },
+    hintLimit: 3,
+    illustrationAsset: illus03,
+    inkBackdropAsset: inkBg03,
+    hintText: '灯角练习 · 旋石对齐山体主影后，再拨「月灯仰角」（[ / ] 或 Alt+拖拽）使中空明月洞严丝合圆',
     rawPieces: LEVEL_3_PIECES,
   }),
   buildLevel({
     id: 4,
     chapter: '第四关',
-    title: '日月双辉',
-    location: '杉湖 · 日月双塔',
-    poem: '一塔鎏金承日色，一塔琉璃映月华。',
-    poemAuthor: '桂林两江四湖题咏',
-    description: '杉湖碧波之中，九层铜铸日塔与七层琉璃月塔遥相呼应，晴空丽日下飞檐层叠、塔影双清。',
-    controlMode: 'SINGLE_2DOF',
-    difficultyTier: 'ADEPT',
-    initialEulerDeg: [-52, -88, 0],
-    anchorSourceIds: ['l4_sun_base'],
-    realPhotoAsset: guilin04Photo,
-    photoCredit: 'Wikimedia Commons · xiquinhosilva (CC BY 2.0)',
-    hintText: '进阶细碎 · 先对齐塔基与竖直轴线，再轻调俯仰使重檐塔刹严丝合缝',
-    rawPieces: LEVEL_4_PIECES,
-  }),
-  buildLevel({
-    id: 5,
-    chapter: '第五关',
-    title: '登楼望江',
-    location: '漓江 · 逍遥楼',
-    poem: '逍遥楼上望乡关，绿水泓澄云雾间。',
-    poemAuthor: '唐 · 宋之问《题逍遥楼》',
-    description: '始建于唐武德年间的桂州名楼，三重飞檐高踞古城墙垣之上，颜真卿题匾留韵，气势恢弘典雅。',
-    controlMode: 'SINGLE_2DOF',
-    difficultyTier: 'ADEPT',
-    initialEulerDeg: [61, 92, 0],
-    anchorSourceIds: ['l5_roof_crown'],
-    realPhotoAsset: guilin05Photo,
-    photoCredit: 'Wikimedia Commons · 神樂坂秀吉 (CC0)',
-    hintText: '进阶细碎 · 可切至「正视卷轴」看清三重飞檐大势，再微调对齐',
-    rawPieces: LEVEL_5_PIECES,
-  }),
-  buildLevel({
-    id: 6,
-    chapter: '第六关',
-    title: '巷陌古韵',
+    title: '穿梁入巷',
     location: '桂林 · 东西巷',
     poem: '青砖黛瓦马头墙，回廊挂落花格窗。',
     poemAuthor: '桂林古城旧韵',
-    description: '明清留存的桂林历史古巷，四柱巍峨的“东西巷”石牌坊矗立街口，穿坊而入满巷皆是古城烟火气。',
+    description: '初识「同帧合契」：牌坊石柱与横梁分属两层影幕，且互为遮挡、不得单层锁定，须令主柱与匾额同帧齐契方能定影。',
     controlMode: 'DUAL_LAYER',
     difficultyTier: 'LAYERED',
-    initialEulerDeg: [-62, 100, 0],
+    mechanicTag: '同帧合契引入',
+    initialEulerDeg: [-10, 14, 0],
     initialLayer2Deg: -48,
     layer2SourceIds: [
       'l6_top_lintel',
@@ -2116,46 +2142,120 @@ export const LEVELS: LevelConfig[] = [
       'l6_lower_beam_left',
       'l6_lower_beam_right',
     ],
-    anchorSourceIds: ['l6_center_plaque'],
-    realPhotoAsset: guilin06Photo,
-    photoCredit: 'Wikimedia Commons · 神樂坂秀吉 (CC0)',
-    hintText: '双层叠影 · 青石为主影（左键拖拽），青铜为副影（下方副影旋轴 / Q·E / 右键拖拽）',
+    dualLayerRule: {
+      targetLayer2Deg: 0,
+      requireSimultaneousLock: true,
+    },
+    hintLimit: 2,
+    illustrationAsset: illus06,
+    inkBackdropAsset: inkBg06,
+    hintText: '同帧合契 · 主影石柱与「副影旋轴」（Q / E、右键拖拽）须同时合位方可定影，注意横梁与门柱的遮挡对齐',
     rawPieces: LEVEL_6_PIECES,
+  }),
+  buildLevel({
+    id: 5,
+    chapter: '第五关',
+    title: '古榕合门',
+    location: '榕湖 · 古南门',
+    poem: '半壁溪山佳处，树头初日红酣。',
+    poemAuthor: '宋 · 黄庭坚《菩萨蛮》',
+    description: '唐代桂州古城遗存，青石城垣托起飞檐城楼；本作须独立摆正城垣主影并同步旋回飞檐副影，同帧合契再现古榕门楼。',
+    controlMode: 'DUAL_LAYER',
+    difficultyTier: 'LAYERED',
+    mechanicTag: '同帧合契练习',
+    initialEulerDeg: [58, -108, 0],
+    initialLayer2Deg: 52,
+    layer2SourceIds: ['l7_gatehouse_roof', 'l7_main_hall', 'l7_gate_arch_lintel'],
+    dualLayerRule: {
+      targetLayer2Deg: 0,
+      requireSimultaneousLock: true,
+    },
+    hintLimit: 2,
+    illustrationAsset: illus07,
+    inkBackdropAsset: inkBg07,
+    hintText: '双层同契 · 先旋正城垣古榕，再调「副影旋轴」（Q / E 或右键拖拽）令城楼飞檐与拱券同帧重合',
+    rawPieces: LEVEL_7_PIECES,
+  }),
+  buildLevel({
+    id: 6,
+    chapter: '第六关',
+    title: '双塔斜照',
+    location: '杉湖 · 日月双塔·暮色版',
+    poem: '一塔鎏金承日色，一塔琉璃映月华。',
+    poemAuthor: '桂林两江四湖题咏',
+    description: '双层同帧合契与斜照灯角的组合考核：鎏金日塔为前幕主影，琉璃月塔为后幕副影，更兼暮光斜倾，须三维并调令双塔同入湖光。',
+    controlMode: 'DUAL_LAYER',
+    difficultyTier: 'LAYERED',
+    mechanicTag: '双层＋灯角考核',
+    initialEulerDeg: [-60, -102, 0],
+    initialLayer2Deg: -44,
+    layer2SourceIds: [
+      'l4_moon_base_trees',
+      'l4_moon_t1',
+      'l4_moon_t2',
+      'l4_moon_t3',
+      'l4_moon_t4',
+      'l4_moon_t5',
+      'l4_moon_crown',
+    ],
+    dualLayerRule: {
+      targetLayer2Deg: 0,
+      requireSimultaneousLock: true,
+    },
+    lightRule: {
+      enabled: true,
+      initialTiltY: 0.48,
+      targetTiltY: -0.22,
+      scaleDeg: 28,
+      mood: 'dusk',
+    },
+    hintLimit: 2,
+    illustrationAsset: illus04,
+    inkBackdropAsset: inkBg04,
+    hintText: '三元同契 · 兼调主影日塔、副影月塔（Q / E）与「月灯仰角」（[ / ]），令双塔与飞檐在暮色中同时齐平',
+    rawPieces: LEVEL_4_PIECES,
   }),
   buildLevel({
     id: 7,
     chapter: '第七关',
-    title: '榕门系舟',
-    location: '榕湖 · 古南门',
-    poem: '半壁溪山佳处，树头初日红酣。',
-    poemAuthor: '宋 · 黄庭坚《菩萨蛮》',
-    description: '唐代桂州古城遗存，斑驳青石城垣托起飞檐城楼，半圆红门临水而立，古榕掩映，当年山谷先生曾系舟于此。',
-    controlMode: 'DUAL_LAYER',
-    difficultyTier: 'LAYERED',
-    initialEulerDeg: [59, -110, 0],
-    initialLayer2Deg: 52,
-    layer2SourceIds: ['l7_gatehouse_roof', 'l7_main_hall', 'l7_gate_arch_lintel'],
-    anchorSourceIds: ['l7_gatehouse_roof'],
-    realPhotoAsset: guilin07Photo,
-    photoCredit: 'Wikimedia Commons · 沈澄心 (CC0)',
-    hintText: '双层叠影 · 先合青石城垣主影，再旋青铜城楼副影（Q / E 或滑杆）使拱顶重合',
-    rawPieces: LEVEL_7_PIECES,
+    title: '登楼望江',
+    location: '漓江 · 逍遥楼',
+    poem: '逍遥楼上望乡关，绿水泓澄云雾间。',
+    poemAuthor: '唐 · 宋之问《题逍遥楼》',
+    description: '唐代桂州名楼三重飞檐高踞古城墙垣，檐牙与城垛深浅交错，须以精准双轴配合「月灯仰角」方能让重檐丝毫不差。',
+    controlMode: 'SINGLE_2DOF',
+    difficultyTier: 'ADEPT',
+    mechanicTag: '深浅飞檐＋灯角',
+    initialEulerDeg: [70, 108, 0],
+    lightRule: {
+      enabled: true,
+      initialTiltY: -0.46,
+      targetTiltY: 0.24,
+      scaleDeg: 28,
+      mood: 'moonlit',
+    },
+    hintLimit: 2,
+    illustrationAsset: illus05,
+    inkBackdropAsset: inkBg05,
+    hintText: '飞檐校光 · 先对齐逍遥楼纵横朝向，再调「月灯仰角」收拢三重飞檐的上下纵深错位',
+    rawPieces: LEVEL_5_PIECES,
   }),
   buildLevel({
     id: 8,
     chapter: '第八关',
-    title: '千年古榕',
-    location: '阳朔 · 大榕树',
-    poem: '千年老干翠如盖，一树成林荫碧溪。',
-    poemAuthor: '阳朔田园题咏',
-    description: '植于晋代的千年古榕巍然立于金宝河畔，巨伞般的浓荫遮天蔽日、独树成林，四周阳朔奇峰环伺。',
-    controlMode: 'FULL_3DOF',
+    title: '驼峰卧翠',
+    location: '七星公园 · 骆驼山',
+    poem: '青峰宛似双峰驼，静卧壶山看暮霞。',
+    poemAuthor: '桂林壶山赤霞题咏',
+    description: '七星公园孤峰天然似巨驼静卧，碎石细密且景深极阔，回归纯粹双轴却将精度收紧至 1.75° 宗师本色，全凭目力定峰。',
+    controlMode: 'SINGLE_2DOF',
     difficultyTier: 'MASTER',
-    initialEulerDeg: [8, -111, 66],
-    anchorSourceIds: ['l8_banyan_left_spire'],
-    realPhotoAsset: guilin08Photo,
-    photoCredit: 'Wikimedia Commons · landagent (CC BY-SA 3.0)',
-    hintText: '宗师三轴 · 左键旋水平俯仰，右键拖拽 / Q·E / 下方面内滚转拨轮校平倾角',
+    mechanicTag: '宗师精微双轴',
+    initialEulerDeg: [-72, -124, 0],
+    hintLimit: 1,
+    illustrationAsset: illus08,
+    inkBackdropAsset: inkBg08,
+    hintText: '宗师单轴 · 1.75° 严苛容差，辨认左首昂颈与双峰驼背轮廓，细按方向键静心定影',
     rawPieces: LEVEL_8_PIECES,
   }),
   buildLevel({
@@ -2165,14 +2265,33 @@ export const LEVELS: LevelConfig[] = [
     location: '王城 · 靖江王府',
     poem: '桂林山水甲天下，玉碧罗青意可参。',
     poemAuthor: '南宋 · 王正功《劝驾诗》',
-    description: '明代藩王府邸靖江王城巍然踞于独秀峰麓，黄墙灰瓦的承运门重檐高耸、圆拱对称，尽显六百年王城气度。',
-    controlMode: 'FULL_3DOF',
+    description: '六百年明代靖江王城承运门，重檐与拱券分离成副影层，叠加斜月灯角考验；唯有主影、副影与灯角同帧归位，王城气象方现。',
+    controlMode: 'DUAL_LAYER',
     difficultyTier: 'MASTER',
-    initialEulerDeg: [70, 153, 45],
-    anchorSourceIds: ['l9_top_grand_roof'],
-    realPhotoAsset: guilin09Photo,
-    photoCredit: 'Wikimedia Commons · xiquinhosilva (CC BY 2.0)',
-    hintText: '宗师三轴 · 先借顶部重檐校平面内倾角（Q·E / 滚转拨轮），再合圆拱对称之姿',
+    mechanicTag: '宗师双层＋灯角',
+    initialEulerDeg: [76, 122, 0],
+    initialLayer2Deg: -46,
+    layer2SourceIds: [
+      'l9_gate_arch_lintel',
+      'l9_left_secondary_eave',
+      'l9_right_secondary_eave',
+      'l9_top_grand_roof',
+    ],
+    dualLayerRule: {
+      targetLayer2Deg: 0,
+      requireSimultaneousLock: true,
+    },
+    lightRule: {
+      enabled: true,
+      initialTiltY: 0.44,
+      targetTiltY: -0.24,
+      scaleDeg: 28,
+      mood: 'dusk',
+    },
+    hintLimit: 1,
+    illustrationAsset: illus09,
+    inkBackdropAsset: inkBg09,
+    hintText: '宗师合契 · 同调主门墩、副影重檐（Q / E）与「月灯仰角」（[ / ]），灵犀仅限一次，慎用细寻',
     rawPieces: LEVEL_9_PIECES,
   }),
   buildLevel({
@@ -2182,35 +2301,25 @@ export const LEVELS: LevelConfig[] = [
     location: '遇龙河 · 富里桥',
     poem: '一虹跨碧水，满月落清波。',
     poemAuthor: '遇龙河古桥咏',
-    description: '五百年明代单孔石拱桥横卧遇龙河上游，青藤垂拱、翠树合抱，远处阳朔锥峰矗立碧水之上。',
+    description: '五百年明代单孔石拱桥横卧遇龙河，三轴空间旋转叠加月灯仰角变化，令石拱与水波倒影成圆，为现阶段终章试炼。',
     controlMode: 'FULL_3DOF',
     difficultyTier: 'MASTER',
-    initialEulerDeg: [-77, 174, -57],
-    anchorSourceIds: ['l10_bridge_arch_crown'],
-    realPhotoAsset: guilin10Photo,
-    photoCredit: 'Wikimedia Commons · Rod Waddington (CC BY-SA 2.0)',
-    hintText: '宗师三轴 · 终章挑战，以石桥拱冠为心，三轴联动令满月拱影归圆',
+    mechanicTag: '三轴滚转＋灯角',
+    initialEulerDeg: [-82, 138, 108],
+    lightRule: {
+      enabled: true,
+      initialTiltY: -0.44,
+      targetTiltY: 0.22,
+      scaleDeg: 28,
+      mood: 'moonlit',
+    },
+    hintLimit: 1,
+    illustrationAsset: illus10,
+    inkBackdropAsset: inkBg10,
+    hintText: '宗师三轴 · 结合左键旋转、右键 / Q·E 面内滚转与左侧「月灯仰角」（[ / ]），令石拱倒影归圆',
     rawPieces: LEVEL_10_PIECES,
   }),
 ];
 
-/** The 10 formal Guilin landmark chapters (excluding Prologue Tutorial id=0) */
+/** The formal Guilin landmark chapters (excluding Prologue Tutorial id=0) */
 export const MAIN_LEVELS: LevelConfig[] = LEVELS.filter((l) => l.id > 0);
-
-/**
- * Runtime custom photo override map.
- * Users or integrators can inject real Guilin photography URLs at any time via:
- * window.SHADOW_OF_GUILIN_ASSETS = { 1: 'https://.../elephant.jpg', 4: '...', ... }
- */
-declare global {
-  interface Window {
-    SHADOW_OF_GUILIN_ASSETS?: Partial<Record<number, string>>;
-  }
-}
-
-export function getCustomRealPhotoUrl(levelId: number): string | undefined {
-  if (typeof window !== 'undefined' && window.SHADOW_OF_GUILIN_ASSETS?.[levelId]) {
-    return window.SHADOW_OF_GUILIN_ASSETS[levelId];
-  }
-  return LEVELS.find((l) => l.id === levelId)?.realPhotoAsset;
-}

@@ -1,76 +1,76 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { ZenAudioEngine } from './audioEngine';
-import { DifficultyTier, getCustomRealPhotoUrl, LevelConfig, LEVELS, SilhouettePieceDef } from './levels';
+import { DifficultyTier, LevelConfig, LEVELS, SilhouettePieceDef } from './levels';
 import {
   createCroppedCoverCanvas,
   createFragmentMaterialTextures,
+  createInkWashBackdropCanvas,
   createProceduralGuilinCanvas,
   createSilhouetteMaskCanvas,
   createStyledSilhouetteCanvas,
-  createXuanPaperCanvas,
 } from './proceduralArt';
 import {
-  applySoftShadowPenumbraShader,
-  createLockedShadowHighlightMaterial,
-  createRevealShaderMaterial,
-  createWaterShaderMaterial,
+  createGoldenSparksMaterial,
+  createInkBackdropMaterial,
+  createTyndallBeamsMaterial,
+  createUnifiedCompositeMaterial,
 } from './shaders';
 
 export type GamePhase = 'INTRO' | 'PLAYING' | 'SNAPPING' | 'REVEAL' | 'POSTCARD';
-export type ScrollRevealMode = 'photo' | 'silhouette';
+export type ScrollRevealMode = 'silhouette' | 'illustration';
 export type CameraViewMode = 'stage' | 'scroll';
-
-export type CueAxis =
-  | 'yaw-'
-  | 'yaw+'
-  | 'pitch-'
-  | 'pitch+'
-  | 'roll-'
-  | 'roll+'
-  | 'layer2-'
-  | 'layer2+';
+export type HintDimTarget = 'rot' | 'light' | 'layer2' | 'roll' | null;
 
 export interface EngineHudSnapshot {
   levelId: number;
   phase: GamePhase;
-  /** 0..1 proximity resonance (rises smoothly when error < 45 deg) */
+  /** 0..1 weighted proximity resonance across active dimensions */
   proximity: number;
-  /** Peaks alignment proximity 0..1 */
+  /** Primary orientation within tolerance */
   peaksAligned: boolean;
-  /** Layer 2 alignment proximity (Level 2) */
+  /** Layer 2 alignment within tolerance (DUAL_LAYER levels) */
   layer2Aligned: boolean;
   /** Current Layer 2 offset in degrees [-70..70] */
   layer2Deg: number;
-  /** Current Roll angle in degrees [-180..180] for Level 3 fine-tuning slider */
+  /** Whether current level enables moon-lantern vertical tilt */
+  hasLightTilt: boolean;
+  /** Current lantern elevation offset [-0.75..0.75] */
+  lightTiltY: number;
+  /** Target lantern elevation offset */
+  targetLightTiltY: number;
+  /** True when lantern elevation error <= level tolerance */
+  lightAligned: boolean;
+  /** Current Roll angle in degrees [-180..180] for FULL_3DOF fine-tuning */
   rollDeg: number;
   /** Elapsed playing seconds */
   elapsedSeconds: number;
   /** Number of hints used on current run */
   hintsUsed: number;
-  /** Remaining hint quota on current run */
+  /** Remaining 灵犀 hints on current run */
   hintsRemaining: number;
-  /** Coarse-search directional cue; null once inside the fine-tuning zone */
-  cueAxis: CueAxis | null;
-  /** Short ephemeral notice when hint is returned or exhausted */
-  hintNotice: string | null;
-  /** True while the player is actively dragging the 3D canvas */
-  isDragging: boolean;
+  /** Per-run 灵犀 hint quota */
+  hintLimit: number;
+  /** Active dimension highlighted by 2s 剥离显影 cue */
+  hintDimTarget: HintDimTarget;
+  /** Directional guidance string during 灵犀 cue */
+  hintGuidanceText: string;
+  /** Whether current level forbids partial single-layer locking */
+  requireSimultaneousDualLock: boolean;
   /** Earned stars 1..3 when solved */
   stars: number;
-  /** Whether hint outline is currently glowing */
+  /** Whether 2s 灵犀 visual cue is currently active */
   hintActive: boolean;
-  /** Sub-stage during REVEAL / POSTCARD indicating silhouette lock vs real scenery photo */
+  /** Sub-stage during REVEAL / POSTCARD indicating silhouette lock vs illustration */
   revealStage: ScrollRevealMode;
-  /** Active play camera preset: wide museum tableau vs frontal scroll focus */
+  /** Active play camera preset: panoramic vs close-up inspection */
   viewMode: CameraViewMode;
-  /** Increments whenever an async real-photo texture finishes loading or changes */
+  /** Increments whenever an async artwork texture finishes loading or changes */
   artworkVersion: number;
-  /** True once the player has manually rotated the fragments on the current level (for tutorial progression) */
+  /** True once the player has manually interacted on the current level */
   userMoved: boolean;
-  /** Number of fragments currently locked into their exact aligned position */
+  /** Number of interlocking jigsaw fragments currently locked into exact aligned position */
   lockedCount: number;
-  /** Total fragments in the current level */
+  /** Total jigsaw fragments in the current level */
   totalCount: number;
   /** Whether WebGL context is unavailable */
   webglUnavailable: boolean;
@@ -83,7 +83,9 @@ interface FragmentRecord {
   piece: SilhouettePieceDef;
   basePos: THREE.Vector3;
   depthSign: number;
-  baseEmissiveColor: THREE.Color;
+  frontMat: THREE.MeshStandardMaterial;
+  backMat: THREE.MeshStandardMaterial;
+  edgeMat: THREE.MeshStandardMaterial;
   edgeLines: THREE.LineSegments | null;
   sampleLocalPts: THREE.Vector3[];
   sampleTargetUv: Array<[number, number]>;
@@ -102,28 +104,40 @@ const LOCK_GATES: Record<DifficultyTier, { maxAngleDeg: number; maxShadowUvErr: 
   MASTER: { maxAngleDeg: 18, maxShadowUvErr: 0.022 },
 };
 
-/** Per-run "灵犀" quota: the prologue teaches freely, formal chapters stay scarce. */
-const HINT_QUOTA: Record<DifficultyTier, number> = {
-  TUTORIAL: 5,
-  NOVICE: 3,
-  ADEPT: 3,
-  LAYERED: 3,
-  MASTER: 3,
-};
+// ============================================================================
+// UNIFIED CENTER STAGE CONSTANTS
+// One single centered assembly + shadow composite + final reveal display zone!
+// Both `camera` and `shadowCam` share the EXACT same eye (0, 0.08, 10.2), so
+// every UV (u,v) on `compositeVeilMesh` aligns 100% pixel-exact behind its 3D
+// interlocking jigsaw piece at every aspect ratio and FOV zoom!
+// ============================================================================
+const STAGE_CENTER = new THREE.Vector3(0.0, 0.08, 0.0);
+const DISPLAY_W = 6.0;
+const DISPLAY_H = 3.75; // Exact 16:10 aspect ratio matching Guilin silhouettes & real photography
+const SHADOW_EYE_DIST = 10.2;
+const VEIL_Z = -5.4; // Safely behind max 3D rotating cluster radius (~4.6) -> zero clipping/intersection
+const VEIL_SCALE = (SHADOW_EYE_DIST - VEIL_Z) / SHADOW_EYE_DIST;
+const VEIL_W = DISPLAY_W * VEIL_SCALE;
+const VEIL_H = DISPLAY_H * VEIL_SCALE;
+// Generous classical Chinese hanging-scroll whitespace ("留白" — 天头/地脚/左右留白) around the silhouette!
+const VEIL_PAD_X = 0.24;
+const VEIL_PAD_TOP = 0.20;
+const VEIL_PAD_BOT = 0.16;
+const VEIL_CANVAS_W = VEIL_W * (1 + VEIL_PAD_X * 2);
+const VEIL_CANVAS_H = VEIL_H * (1 + VEIL_PAD_TOP + VEIL_PAD_BOT);
+const VEIL_OFFSET_Y = ((VEIL_PAD_TOP - VEIL_PAD_BOT) * 0.5) * VEIL_H;
+const VEIL_PROJ_RECT = new THREE.Vector4(
+  VEIL_PAD_X / (1 + VEIL_PAD_X * 2),
+  VEIL_PAD_BOT / (1 + VEIL_PAD_TOP + VEIL_PAD_BOT),
+  (1 + VEIL_PAD_X) / (1 + VEIL_PAD_X * 2),
+  (1 + VEIL_PAD_BOT) / (1 + VEIL_PAD_TOP + VEIL_PAD_BOT)
+);
+const DEPTH_SPREAD_BASE = 0.215;
 
-/** Progress readout saturates at this error, so coarse search still shows a gradient. */
-const PROXIMITY_FULL_ERR_DEG = 45;
-
-const SCROLL_W = 8.4;
-const SCROLL_H = 5.25;
-const FLOOR_Y = -1.42;
-const SCROLL_CENTER = new THREE.Vector3(0.0, 3.35, -4.0);
-const LIGHT_POS = new THREE.Vector3(-2.35, -1.05, 4.4);
-const SCULPTURE_RAY_T0 = 0.27;
-const SCULPTURE_RAY_SPREAD = 0.049;
-const LIGHT_TO_SCROLL = SCROLL_CENTER.clone().sub(LIGHT_POS);
-const LIGHT_RAY_DIR = LIGHT_TO_SCROLL.clone().normalize();
-const SCULPTURE_CENTER = LIGHT_POS.clone().lerp(SCROLL_CENTER, SCULPTURE_RAY_T0);
+const LAYER_STAGE = 0;
+const LAYER_UNLOCKED = 1;
+const LAYER_LOCKED = 2;
+const LAYER_LOCKED_FUSED = 3;
 
 const IDENTITY_QUAT = new THREE.Quaternion();
 const AXIS_X = new THREE.Vector3(1, 0, 0);
@@ -158,6 +172,221 @@ function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
+/**
+ * Splits a non-indexed ExtrudeGeometry into 3 clean contiguous material groups:
+ *   0: Front face (+Z cap — glazed moonlit celadon-porcelain)
+ *   1: Back face  (-Z cap — raw matte charcoal basalt stone)
+ *   2: Side walls & bevels (satin honed limestone rim)
+ */
+function partitionExtrudeFrontBackSide(geom: THREE.BufferGeometry): void {
+  const pos = geom.attributes.position;
+  const norm = geom.attributes.normal;
+  const uv = geom.attributes.uv;
+  if (!pos || !norm) return;
+
+  const vertCount = pos.count;
+  const triCount = Math.floor(vertCount / 3);
+  const origGroups = geom.groups.length > 0 ? geom.groups : [{ start: 0, count: vertCount, materialIndex: 0 }];
+
+  // Tag each vertex index with its original ExtrudeGeometry group (0 = caps, 1 = sides/bevels)
+  const origGroupByTri = new Uint8Array(triCount);
+  for (const g of origGroups) {
+    const startTri = Math.floor(g.start / 3);
+    const endTri = Math.min(triCount, Math.floor((g.start + g.count) / 3));
+    const matIdx = g.materialIndex ?? 0;
+    for (let t = startTri; t < endTri; t++) {
+      origGroupByTri[t] = matIdx;
+    }
+  }
+
+  const frontTris: number[] = [];
+  const backTris: number[] = [];
+  const sideTris: number[] = [];
+
+  for (let t = 0; t < triCount; t++) {
+    if (origGroupByTri[t] !== 0) {
+      sideTris.push(t);
+      continue;
+    }
+    const i0 = t * 3;
+    const avgNz = (norm.getZ(i0) + norm.getZ(i0 + 1) + norm.getZ(i0 + 2)) / 3;
+    if (avgNz >= 0) {
+      frontTris.push(t);
+    } else {
+      backTris.push(t);
+    }
+  }
+
+  const ordered = [...frontTris, ...backTris, ...sideTris];
+  const newPos = new Float32Array(ordered.length * 9);
+  const newNorm = new Float32Array(ordered.length * 9);
+  const newUv = uv ? new Float32Array(ordered.length * 6) : null;
+
+  for (let dstT = 0; dstT < ordered.length; dstT++) {
+    const srcT = ordered[dstT];
+    for (let k = 0; k < 3; k++) {
+      const si = srcT * 3 + k;
+      const di = dstT * 3 + k;
+      newPos[di * 3] = pos.getX(si);
+      newPos[di * 3 + 1] = pos.getY(si);
+      newPos[di * 3 + 2] = pos.getZ(si);
+      newNorm[di * 3] = norm.getX(si);
+      newNorm[di * 3 + 1] = norm.getY(si);
+      newNorm[di * 3 + 2] = norm.getZ(si);
+      if (newUv && uv) {
+        newUv[di * 2] = uv.getX(si);
+        newUv[di * 2 + 1] = uv.getY(si);
+      }
+    }
+  }
+
+  geom.setAttribute('position', new THREE.BufferAttribute(newPos, 3));
+  geom.setAttribute('normal', new THREE.BufferAttribute(newNorm, 3));
+  if (newUv) {
+    geom.setAttribute('uv', new THREE.BufferAttribute(newUv, 2));
+  }
+
+  geom.clearGroups();
+  const fCount = frontTris.length * 3;
+  const bCount = backTris.length * 3;
+  const sCount = sideTris.length * 3;
+  if (fCount > 0) geom.addGroup(0, fCount, 0);
+  if (bCount > 0) geom.addGroup(fCount, bCount, 1);
+  if (sCount > 0) geom.addGroup(fCount + bCount, sCount, 2);
+}
+
+/**
+ * Keeps Front (+Z) and Back (-Z) slab caps 100% mathematically flat and pristine (0,0,±1),
+ * while smoothing normals strictly across adjacent rounded bevel strips (materialIndex === 2)
+ * so specular & subtle warm-gold highlights glide silkily around every rounded bevel edge!
+ */
+function smoothBevelNormals(geom: THREE.BufferGeometry): void {
+  const pos = geom.attributes.position;
+  const norm = geom.attributes.normal;
+  if (!pos || !norm) return;
+
+  // Step 1: Enforce crisp flat normals on Front (+Z) and Back (-Z) caps
+  for (const grp of geom.groups) {
+    if (grp.materialIndex === 0 || grp.materialIndex === 1) {
+      const nz = grp.materialIndex === 0 ? 1 : -1;
+      for (let i = grp.start; i < grp.start + grp.count; i++) {
+        norm.setXYZ(i, 0, 0, nz);
+      }
+      continue;
+    }
+
+    // Step 2: Smooth bevel & side-wall vertex normals across shared positions with gentle crease angle
+    const end = grp.start + grp.count;
+    const buckets = new Map<string, number[]>();
+    for (let i = grp.start; i < end; i++) {
+      const key = `${Math.round(pos.getX(i) * 2000)}_${Math.round(pos.getY(i) * 2000)}_${Math.round(pos.getZ(i) * 2000)}`;
+      let list = buckets.get(key);
+      if (!list) {
+        list = [];
+        buckets.set(key, list);
+      }
+      list.push(i);
+    }
+
+    const origX = new Float32Array(grp.count);
+    const origY = new Float32Array(grp.count);
+    const origZ = new Float32Array(grp.count);
+    for (let i = grp.start; i < end; i++) {
+      const k = i - grp.start;
+      origX[k] = norm.getX(i);
+      origY[k] = norm.getY(i);
+      origZ[k] = norm.getZ(i);
+    }
+
+    for (const indices of buckets.values()) {
+      if (indices.length <= 1) continue;
+      for (const idx of indices) {
+        const k = idx - grp.start;
+        const nx0 = origX[k];
+        const ny0 = origY[k];
+        const nz0 = origZ[k];
+        let sx = nx0;
+        let sy = ny0;
+        let sz = nz0;
+        for (const other of indices) {
+          if (other === idx) continue;
+          const ko = other - grp.start;
+          const dot = nx0 * origX[ko] + ny0 * origY[ko] + nz0 * origZ[ko];
+          if (dot > 0.42) {
+            sx += origX[ko];
+            sy += origY[ko];
+            sz += origZ[ko];
+          }
+        }
+        const len = Math.hypot(sx, sy, sz);
+        if (len > 1e-5) {
+          norm.setXYZ(idx, sx / len, sy / len, sz / len);
+        }
+      }
+    }
+  }
+  norm.needsUpdate = true;
+}
+
+/**
+ * Builds a luminous moonlit-mist studio environment map with a warm-white top/upper-left key panel,
+ * cool celadon side fill, and a cool-cyan lower Li River reflection card so frosted jade-stone
+ * facets show crisp silver-white (#DCE4E2), celadon-gray (#6E8288), and deep ink-teal (#243137)
+ * planes — NEVER dropping to dead #000000 black!
+ */
+function createFrontalStudioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+  const envScene = new THREE.Scene();
+  // Atmospheric deep slate-teal ambient surround (prevents any facet from collapsing into pure black!)
+  envScene.background = new THREE.Color('#24343b');
+
+  // Primary upper-left-front warm-white key softbox (aligned with the diagonal volumetric beam)
+  const keySoftbox = new THREE.Mesh(
+    new THREE.PlaneGeometry(7.2, 5.4),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color('#fff7eb').multiplyScalar(2.4), side: THREE.DoubleSide })
+  );
+  keySoftbox.position.set(-4.8, 5.2, 8.8);
+  keySoftbox.lookAt(0, 0, 0);
+  envScene.add(keySoftbox);
+
+  // Soft overhead moonlit mist strip accentuating upward-tilted polyhedral rock planes
+  const topStrip = new THREE.Mesh(
+    new THREE.PlaneGeometry(8.0, 2.2),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color('#dce8e8').multiplyScalar(1.35), side: THREE.DoubleSide })
+  );
+  topStrip.position.set(0.0, 9.8, 2.8);
+  topStrip.lookAt(0, 0, 0);
+  envScene.add(topStrip);
+
+  // Gentle right-side celadon slate modeling panel for clean #6E8288 gray bevel transitions
+  const sidePanel = new THREE.Mesh(
+    new THREE.PlaneGeometry(6.0, 4.4),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color('#869fa8').multiplyScalar(0.85), side: THREE.DoubleSide })
+  );
+  sidePanel.position.set(8.2, 1.2, 3.6);
+  sidePanel.lookAt(0, 0, 0);
+  envScene.add(sidePanel);
+
+  // Cool-cyan Li River bounce card from below lifting undersides cleanly to #243137–#3e5964
+  const riverBounce = new THREE.Mesh(
+    new THREE.PlaneGeometry(10.0, 4.5),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color('#5a8e9c').multiplyScalar(1.05), side: THREE.DoubleSide })
+  );
+  riverBounce.position.set(0.0, -7.8, 3.4);
+  riverBounce.lookAt(0, 0, 0);
+  envScene.add(riverBounce);
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envTex = pmrem.fromScene(envScene, 0.045).texture;
+  pmrem.dispose();
+
+  for (const m of [keySoftbox, topStrip, sidePanel, riverBounce]) {
+    m.geometry.dispose();
+    (m.material as THREE.Material).dispose();
+  }
+
+  return envTex;
+}
+
 export class ShadowPuzzleEngine {
   private container: HTMLElement;
   private onSnapshot: (snap: EngineHudSnapshot) => void;
@@ -166,39 +395,69 @@ export class ShadowPuzzleEngine {
   private renderer!: THREE.WebGLRenderer;
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
-  private keyLight!: THREE.SpotLight;
-  private waterMaterial!: THREE.ShaderMaterial;
-  private revealMaterial!: THREE.ShaderMaterial;
-  private lockedShadowMaterial!: THREE.ShaderMaterial;
-  private lockedShadowCanvas!: HTMLCanvasElement;
-  private lockedShadowCtx!: CanvasRenderingContext2D;
-  private lockedShadowTex!: THREE.CanvasTexture;
-  private lockedShadowFlash = 0;
 
+  // Offscreen real-time perspective shadow render target sharing the exact main camera eye
+  private shadowRT!: THREE.WebGLRenderTarget;
+  private shadowCam!: THREE.PerspectiveCamera;
+  private shadowRedMat!: THREE.MeshBasicMaterial;
+  private shadowGreenMat!: THREE.MeshBasicMaterial;
+
+  // Unified stage materials & meshes
+  private backdropMaterial!: THREE.ShaderMaterial;
+  private compositeMaterial!: THREE.ShaderMaterial;
+  private tyndallMaterial!: THREE.ShaderMaterial;
+  private sparksMaterial!: THREE.ShaderMaterial;
+  private backdropMesh!: THREE.Mesh;
+  private compositeVeilMesh!: THREE.Mesh;
+  private tyndallMesh!: THREE.Mesh;
+  private sparksPoints: THREE.Points | null = null;
+  private keyLanternLight!: THREE.SpotLight;
+  private frontSpecLight!: THREE.PointLight;
+  private envMapTex: THREE.Texture | null = null;
+
+  // Shared Fresnel rim-light uniforms: subtle warm-gold bevel edge sheen (#E6B86A) rising gently in final 10 deg!
+  private readonly rimUniforms = {
+    uRimColor: { value: new THREE.Color(0xe6c896) },
+    uRimStrength: { value: 0.30 },
+  };
+  private readonly moonKeyColor = new THREE.Color(0xfff6e8);
+  private readonly goldKeyColor = new THREE.Color(0xf6da9e);
+  private readonly moonRimColor = new THREE.Color(0xe6c896);
+  private readonly goldRimColor = new THREE.Color(0xe6b86a);
+
+  // Centered 3D interlocking cluster groups
   private sculptureGroup = new THREE.Group();
   private layer2Group = new THREE.Group();
   private lockedGroup = new THREE.Group();
   private fragments: FragmentRecord[] = [];
   private lockedCount = 0;
-  private dustPoints: THREE.Points | null = null;
+  private lockedShadowFlash = 0;
 
-  private slateMaterial!: THREE.MeshStandardMaterial;
+  // Shared frosted moonlit jade-stone PBR materials (ZERO dead black #000000, ZERO cheap yellow!)
+  private frontMaterial!: THREE.MeshStandardMaterial;
+  private backMaterial!: THREE.MeshStandardMaterial;
+  private edgeMaterial!: THREE.MeshStandardMaterial;
   private bronzeMaterial!: THREE.MeshStandardMaterial;
   private lockedEdgeMaterial = new THREE.LineBasicMaterial({
-    color: 0xf7da86,
+    color: 0xdce4e2,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.5,
     depthWrite: false,
   });
-  private readonly lockedEmissiveColor = new THREE.Color(0xe4bf66);
-  private readonly lockedTintColor = new THREE.Color(0xfff4d6);
-  private readonly unlockedTintColor = new THREE.Color(0xffffff);
-  private xuanPaperTex!: THREE.CanvasTexture;
+  private readonly lockedEmissiveColor = new THREE.Color(0x3a5258);
+  private readonly lockedTintColor = new THREE.Color(0xe4ecea);
+
+  // Per-level textures & caches
   private currentSilhouetteTex: THREE.CanvasTexture | null = null;
   private currentRealPhotoTex: THREE.Texture | null = null;
+  private currentIllustrationTex: THREE.Texture | null = null;
+  private currentInkBackdropTex: THREE.Texture | null = null;
   private artworkSources = new Map<number, HTMLCanvasElement | HTMLImageElement>();
-  private loadedRealPhotos = new Map<number, HTMLCanvasElement>();
+  private loadedInkBackdrops = new Map<number, HTMLImageElement>();
+  private loadedIllustrations = new Map<number, HTMLCanvasElement>();
+  private inkBackdropCache = new Map<number, HTMLCanvasElement>();
   private silhouetteCanvases = new Map<number, HTMLCanvasElement>();
+  private illustrationCanvases = new Map<number, HTMLCanvasElement>();
   private artworkVersion = 0;
 
   private isSoftwareGl = false;
@@ -214,11 +473,12 @@ export class ShadowPuzzleEngine {
   private elapsedSeconds = 0;
   private hintsUsed = 0;
   private stars = 3;
-  private scrollRevealMode: ScrollRevealMode = 'photo';
+  private scrollRevealMode: ScrollRevealMode = 'illustration';
   private viewMode: CameraViewMode = 'stage';
   private postcardBlend = 1.0;
+  private artStyleBlend = 1.0;
 
-  // Sculpture rotation state
+  // Jigsaw cluster rotation state
   private currentQuat = new THREE.Quaternion();
   private initialQuat = new THREE.Quaternion();
   private snapStartQuat = new THREE.Quaternion();
@@ -229,60 +489,55 @@ export class ShadowPuzzleEngine {
   private velZ = 0;
   private layer2Deg = 0;
   private snapStartLayer2Deg = 0;
+  private snapStartLightTiltY = 0;
   private holdAlignedTime = 0;
   private hintTimer = 0;
-  private hintNudgeDuration = 0.65;
+  private hintNudgeDuration = 0.55;
   private hintNudgeElapsed = 0;
   private hintNudgeActive = false;
+  private hintDimTarget: HintDimTarget = null;
+  private hintGuidanceText = '';
   private hintStartYaw = 0;
   private hintTargetYaw = 0;
   private hintStartPitch = 0;
   private hintTargetPitch = 0;
-  private hintStartLayer2Deg = 0;
-  private hintTargetLayer2Deg = 0;
   private hintStartQuat = new THREE.Quaternion();
   private hintTargetQuat = new THREE.Quaternion();
   private lightTiltY = 0;
   private lastRollSliderDeg = 0;
   private userMoved = false;
-  private forgivingTolerance = false;
-  private hintNotice: string | null = null;
-  private hintNoticeTimer = 0;
 
-  // Camera state (wide museum tableau vs unobstructed frontal scroll focus)
+  // Perspective-locked FOV framing + vertical frustum shift (floats compact sculpture in upper-middle!)
   private camZoom = 0;
   private targetCamZoom = 0;
-  private readonly camStagePos = new THREE.Vector3(2.15, 2.75, 11.8);
-  private readonly camStageTarget = new THREE.Vector3(-0.25, 1.92, -2.6);
-  private readonly camScrollPos = new THREE.Vector3(0.0, SCROLL_CENTER.y, 5.2);
-  private readonly camScrollTarget = new THREE.Vector3(0.0, SCROLL_CENTER.y, SCROLL_CENTER.z);
-  private readonly camRevealPos = new THREE.Vector3(0.0, SCROLL_CENTER.y, 4.8);
-  private readonly camRevealTarget = new THREE.Vector3(0.0, SCROLL_CENTER.y, SCROLL_CENTER.z);
-  private currentCamPos = new THREE.Vector3(2.15, 2.75, 11.8);
-  private currentCamTarget = new THREE.Vector3(-0.25, 1.92, -2.6);
+  private stageFovDeg = 46.0;
+  private focusFovDeg = 35.5;
+  private revealFovDeg = 31.0;
+  private currentFovDeg = 46.0;
+  private currentViewOffsetY = 0.095;
 
   // Pointer & keyboard input state
   private activePointers = new Map<number, { x: number; y: number }>();
   private isDragging = false;
   private isSecondaryDrag = false;
+  private isLightDrag = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
   private lastPinchDist = 0;
   private lastTwoFingerAngle = 0;
   private lastTwoFingerY = 0;
-  private keysDown = new Map<string, number>();
-  private shiftHeld = false;
+  private keysDown = new Set<string>();
+  private shiftKeyHeld = false;
+  private altKeyHeld = false;
 
   // Pre-allocated math temporaries (Zero GC in render loop)
   private readonly _dqX = new THREE.Quaternion();
   private readonly _dqY = new THREE.Quaternion();
   private readonly _dqZ = new THREE.Quaternion();
   private readonly _euler = new THREE.Euler(0, 0, 0, 'YXZ');
-  private readonly _tmpVec = new THREE.Vector3();
-  private readonly _tmpTarget = new THREE.Vector3();
-  private readonly _worldPt = new THREE.Vector3();
-  private readonly _rayDir = new THREE.Vector3();
+  private readonly _projWorldPt = new THREE.Vector3();
   private readonly _prevQuat = new THREE.Quaternion();
+  private readonly _explodeDir = new THREE.Vector3(0, 0, 1);
 
   private lastHudEmit = 0;
 
@@ -297,13 +552,14 @@ export class ShadowPuzzleEngine {
 
     try {
       this.initRendererAndScene();
-      this.buildStageEnvironment();
+      this.buildUnifiedStage();
       this.bindInputEvents();
       this.loadLevel(initialLevelId);
       this.preloadAllLevelPhotos();
       this.lastTickTime = performance.now();
       this.scheduleNextFrame();
     } catch {
+      const fallbackLimit = LEVELS[initialLevelId]?.hintRule.hintLimit ?? 3;
       this.onSnapshot({
         levelId: initialLevelId,
         phase: 'PLAYING',
@@ -311,13 +567,18 @@ export class ShadowPuzzleEngine {
         peaksAligned: false,
         layer2Aligned: false,
         layer2Deg: 0,
+        hasLightTilt: false,
+        lightTiltY: 0,
+        targetLightTiltY: 0,
+        lightAligned: true,
         rollDeg: 0,
         elapsedSeconds: 0,
         hintsUsed: 0,
-        hintsRemaining: 0,
-        cueAxis: null,
-        hintNotice: null,
-        isDragging: false,
+        hintsRemaining: fallbackLimit,
+        hintLimit: fallbackLimit,
+        hintDimTarget: null,
+        hintGuidanceText: '',
+        requireSimultaneousDualLock: false,
         stars: 3,
         hintActive: false,
         revealStage: 'silhouette',
@@ -339,13 +600,17 @@ export class ShadowPuzzleEngine {
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.0;
     renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
-
-    // Shadow map MUST stay enabled even on software WebGL because real-time cast shadow IS the core mechanic!
+    renderer.setSize(
+      this.container.clientWidth || window.innerWidth,
+      this.container.clientHeight || window.innerHeight
+    );
+    // Real-time 3D PCFSoftShadowMap so front jigsaw pieces cast crisp sculptural shadows onto pieces behind them!
+    // autoUpdate = false so offscreen silhouette passes never trigger redundant shadow map renders.
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = this.isSoftwareGl ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
     this.renderer = renderer;
 
     renderer.domElement.style.display = 'block';
@@ -354,414 +619,317 @@ export class ShadowPuzzleEngine {
     this.container.innerHTML = '';
     this.container.appendChild(renderer.domElement);
 
-    // WebGL context resilience
     renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost, false);
     renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored, false);
 
-    // Scene & horizon fog
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#0c1114');
-    scene.fog = new THREE.FogExp2(0x0c1114, 0.022);
+    scene.background = new THREE.Color('#090e11');
     this.scene = scene;
 
-    // Procedural Studio Environment Map (RoomEnvironment) for realistic bronze/water reflections
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    // Directional Front-Only Studio Environment Map (bright +Z softbox, dark obsidian side/rear walls)
+    this.envMapTex = createFrontalStudioEnvironment(renderer);
+    scene.environment = this.envMapTex;
 
-    // Camera (38° gallery focal length minimizes perspective distortion on the Xuan-paper scroll)
-    const aspect = (this.container.clientWidth || window.innerWidth) / Math.max(1, this.container.clientHeight || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(38, aspect, 0.1, 80);
-    this.updateCameraForAspect(aspect);
-    this.currentCamPos.copy(this.camStagePos);
-    this.currentCamTarget.copy(this.camStageTarget);
-    this.camera.position.copy(this.currentCamPos);
-    this.camera.lookAt(this.currentCamTarget);
+    // Main Camera locked to the exact perspective projection eye for 1:1 jigsaw <-> shadow/reveal alignment
+    const aspect =
+      (this.container.clientWidth || window.innerWidth) /
+      Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.updateFovTargetsForAspect(aspect);
+    this.currentFovDeg = this.stageFovDeg;
 
-    // Optical Shadow-Theater Lighting Rig
-    // 1. Primary Perspective Shadow-Projecting Gallery SpotLight (tightly focused onto the 8.4 x 5.25 Xuan paper)
-    const keyLight = new THREE.SpotLight(0xfff7e8, 3.65, 26, 0.62, 0.08, 0.0);
-    keyLight.position.copy(LIGHT_POS);
-    keyLight.target.position.copy(SCROLL_CENTER);
-    keyLight.castShadow = true;
-    const shadowRes = this.isSoftwareGl ? 1024 : 2048;
-    keyLight.shadow.mapSize.set(shadowRes, shadowRes);
-    keyLight.shadow.focus = 1.0;
-    keyLight.shadow.camera.near = 1.55;
-    keyLight.shadow.camera.far = 13.6;
-    keyLight.shadow.bias = -0.0001;
-    keyLight.shadow.normalBias = 0.0005;
-    // Calibrated optical penumbra radius (scaled by shadow map resolution so physical feather width stays consistent)
-    keyLight.shadow.radius = this.isSoftwareGl ? 1.9 : 3.4;
-    scene.add(keyLight);
-    scene.add(keyLight.target);
-    this.keyLight = keyLight;
+    this.camera = new THREE.PerspectiveCamera(this.currentFovDeg, aspect, 0.2, 60);
+    this.camera.layers.enable(LAYER_STAGE);
+    this.camera.layers.enable(LAYER_UNLOCKED);
+    this.camera.layers.enable(LAYER_LOCKED);
+    this.camera.position.set(STAGE_CENTER.x, STAGE_CENTER.y, STAGE_CENTER.z + SHADOW_EYE_DIST);
+    this.camera.lookAt(STAGE_CENTER);
+    this.applyCameraFraming();
 
-    // 2. Minimal misty Hemisphere Fill so shadowed Xuan paper drops straight to deep sumi-ink black!
-    const hemi = new THREE.HemisphereLight(0x5b727b, 0x0d1316, 0.045);
+    // Offscreen real-time shadow projection RT with MSAA so diagonal jigsaw edges are silky-smooth
+    const rtW = this.isSoftwareGl ? 768 : 1280;
+    const rtH = this.isSoftwareGl ? 480 : 800;
+    this.shadowRT = new THREE.WebGLRenderTarget(rtW, rtH, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      depthBuffer: true,
+      stencilBuffer: false,
+      samples: !this.isSoftwareGl && renderer.capabilities.isWebGL2 ? 4 : 0,
+    });
+
+    const shadowFovDeg = THREE.MathUtils.radToDeg(2 * Math.atan((DISPLAY_H * 0.5) / SHADOW_EYE_DIST));
+    this.shadowCam = new THREE.PerspectiveCamera(shadowFovDeg, 16 / 10, 1.0, 22.0);
+    this.shadowCam.position.set(STAGE_CENTER.x, STAGE_CENTER.y, STAGE_CENTER.z + SHADOW_EYE_DIST);
+    this.shadowCam.lookAt(STAGE_CENTER);
+    this.shadowCam.updateMatrixWorld(true);
+
+    this.shadowRedMat = new THREE.MeshBasicMaterial({
+      color: 0xff0000,
+      side: THREE.DoubleSide,
+    });
+    this.shadowGreenMat = new THREE.MeshBasicMaterial({
+      color: 0x00ff00,
+      side: THREE.DoubleSide,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthTest: false,
+      depthWrite: false,
+    });
+
+    // 1. Soft Top/Upper-Left Warm-White Key Spotlight (aligned with volumetric moonlit beam):
+    // Illuminates upward/front jade-stone facets cleanly to moonlit silver-white (#DCE4E2)
+    // while casting crisp, airy inter-shard shadows!
+    const keyLantern = new THREE.SpotLight(0xfff6e8, 132.0, 28.0, Math.PI * 0.36, 0.72, 1.8);
+    keyLantern.position.set(-3.1, 3.8, 6.6);
+    keyLantern.target.position.copy(STAGE_CENTER);
+    keyLantern.castShadow = true;
+    const smSize = this.isSoftwareGl ? 1024 : 2048;
+    keyLantern.shadow.mapSize.set(smSize, smSize);
+    keyLantern.shadow.camera.near = 2.0;
+    keyLantern.shadow.camera.far = 19.5;
+    keyLantern.shadow.focus = 0.90;
+    keyLantern.shadow.bias = -0.00045;
+    keyLantern.shadow.normalBias = 0.022;
+    keyLantern.shadow.radius = 3.2;
+    keyLantern.shadow.camera.layers.disableAll();
+    keyLantern.shadow.camera.layers.enable(LAYER_UNLOCKED);
+    keyLantern.shadow.camera.layers.enable(LAYER_LOCKED);
+    scene.add(keyLantern);
+    scene.add(keyLantern.target);
+    this.keyLanternLight = keyLantern;
+
+    // 2. Soft Side Celadon Modeling Fill (right-front) -> clean #6E8288 gray plane separation
+    const frontSpecLight = new THREE.PointLight(0xa4bec6, 26.0, 22.0, 1.8);
+    frontSpecLight.position.set(STAGE_CENTER.x + 4.2, STAGE_CENTER.y + 1.2, STAGE_CENTER.z + 5.6);
+    scene.add(frontSpecLight);
+    this.frontSpecLight = frontSpecLight;
+
+    // 3. Lower Li River Cool-Cyan Ambient Bounce Light -> bathes undersides & dark planes in #243137–#3e5b66 (NEVER pure black!)
+    const riverBounceLight = new THREE.DirectionalLight(0x5c96a4, 0.95);
+    riverBounceLight.position.set(0.6, -5.0, 3.2);
+    scene.add(riverBounceLight);
+
+    // 4. Balanced Sky/River Hemisphere Ambient (cool-mist sky + cyan Li River bounce -> zero dead black coal!)
+    const hemi = new THREE.HemisphereLight(0xd2e2e4, 0x3b606c, 0.78);
     scene.add(hemi);
 
-    // 3. Localized Celadon Rim PointLight tightly scoped to the floating sculpture (distance 4.9 -> 0.0 washout on distant scroll!)
-    const rimLight = new THREE.PointLight(0x8ed8c8, 4.2, 4.9, 1.8);
-    rimLight.position.set(SCULPTURE_CENTER.x - 1.55, SCULPTURE_CENTER.y + 1.65, SCULPTURE_CENTER.z - 0.85);
-    scene.add(rimLight);
-
-    // 4. Localized Warm Water Reflection Uplight directly under the sculpture (distance 3.7 -> 0.0 washout on scroll)
-    const waterUplight = new THREE.PointLight(0xdca963, 2.8, 3.7, 1.9);
-    waterUplight.position.set(SCULPTURE_CENTER.x, -0.78, SCULPTURE_CENTER.z);
-    scene.add(waterUplight);
-
-    // 5. Soft Camera-Side Bevel Accent Light tightly scoped to the sculpture so dark slate/bronze facets read crisply in 3D
-    const sculptAccent = new THREE.PointLight(0xf6e6c8, 1.85, 4.2, 1.9);
-    sculptAccent.position.set(SCULPTURE_CENTER.x + 1.5, SCULPTURE_CENTER.y + 0.95, SCULPTURE_CENTER.z + 1.45);
-    scene.add(sculptAccent);
-
-    // Shared PBR materials for 3D floating shards (varied roughness >= 0.25 & metalness)
+    // Frosted Architectural Celadon-White Jade Relief Materials:
+    //   - Front (+Z): Flat, spotless frosted celadon-white jade (#DCE5E3, calm satin finish)
+    //   - Bevel/Side: Smoothly curved celadon-slate thickness (#6C8288, catches crisp bevel specular + faint warm-gold rim!)
+    //   - Back  (-Z): Matte deep slate-jade reverse (#4A6068 -> #243137)
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const slateTex = createFragmentMaterialTextures('slate', maxAniso);
-    const bronzeTex = createFragmentMaterialTextures('bronze', maxAniso);
+    const stoneTex = createFragmentMaterialTextures('slate', maxAniso);
+    const basaltTex = createFragmentMaterialTextures('basalt', maxAniso);
+    const jadeTex = createFragmentMaterialTextures('bronze', maxAniso);
 
-    this.slateMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: slateTex.map,
-      bumpMap: slateTex.bumpMap,
-      bumpScale: 0.025,
-      roughness: 0.84,
-      metalness: 0.1,
-      envMapIntensity: 0.85,
-      emissive: new THREE.Color(0x1f3a35),
-      emissiveIntensity: 0.06,
-      shadowSide: THREE.DoubleSide,
+    this.frontMaterial = new THREE.MeshStandardMaterial({
+      color: 0xdce5e3,
+      map: stoneTex.map,
+      bumpMap: stoneTex.bumpMap,
+      bumpScale: 0.004,
+      roughnessMap: stoneTex.roughnessMap,
+      roughness: 0.50,
+      metalness: 0.10,
+      envMapIntensity: 0.78,
+      emissive: new THREE.Color(0x1f2e34),
+      emissiveIntensity: 0.16,
+    });
+
+    this.backMaterial = new THREE.MeshStandardMaterial({
+      color: 0x627880,
+      map: basaltTex.map,
+      bumpMap: basaltTex.bumpMap,
+      bumpScale: 0.008,
+      roughnessMap: basaltTex.roughnessMap,
+      roughness: 0.72,
+      metalness: 0.08,
+      envMapIntensity: 0.52,
+      emissive: new THREE.Color(0x162228),
+      emissiveIntensity: 0.20,
+    });
+
+    this.edgeMaterial = new THREE.MeshStandardMaterial({
+      color: 0x6c8288,
+      map: stoneTex.map,
+      bumpMap: stoneTex.bumpMap,
+      bumpScale: 0.004,
+      roughnessMap: stoneTex.roughnessMap,
+      roughness: 0.28,
+      metalness: 0.24,
+      envMapIntensity: 1.15,
+      emissive: new THREE.Color(0x1e2c32),
+      emissiveIntensity: 0.16,
     });
 
     this.bronzeMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: bronzeTex.map,
-      bumpMap: bronzeTex.bumpMap,
-      bumpScale: 0.018,
-      roughness: 0.32,
-      metalness: 0.82,
-      envMapIntensity: 1.3,
-      emissive: new THREE.Color(0x5a4c2d),
-      emissiveIntensity: 0.08,
-      shadowSide: THREE.DoubleSide,
+      color: 0xdce5e3,
+      map: jadeTex.map,
+      bumpMap: jadeTex.bumpMap,
+      bumpScale: 0.004,
+      roughnessMap: jadeTex.roughnessMap,
+      roughness: 0.44,
+      metalness: 0.12,
+      envMapIntensity: 0.86,
+      emissive: new THREE.Color(0x283a40),
+      emissiveIntensity: 0.18,
     });
   }
 
-  private buildStageEnvironment(): void {
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+  /**
+   * Injects a soft translucent frosted-jade Fresnel Rim Light directly into a PBR material.
+   * Stays airy moonlit silver-jade during exploration and softly ignites warm dawn gold (#E6B86A)
+   * ONLY within the final 10° of alignment!
+   */
+  private attachRimShader(mat: THREE.MeshStandardMaterial, rimScale: number): void {
+    const sharedUniforms = this.rimUniforms;
+    mat.customProgramCacheKey = () => `guilin-jade-rim-${rimScale.toFixed(2)}`;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uRimColor = sharedUniforms.uRimColor;
+      shader.uniforms.uRimStrength = sharedUniforms.uRimStrength;
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform vec3 uRimColor;
+          uniform float uRimStrength;`
+        )
+        .replace(
+          '#include <dithering_fragment>',
+          `{
+            vec3 rimView = normalize(vViewPosition);
+            vec3 rimN = normalize(normal);
+            float ndv = abs(dot(rimN, rimView));
+            float fresnel = pow(clamp(1.0 - ndv, 0.0, 1.0), 2.35);
+            // Subtle translucent jade subsurface lift + upper-left light edge catch
+            float keyBias = 0.56 + 0.44 * clamp(dot(rimN, normalize(vec3(-0.55, 0.65, 0.52))), 0.0, 1.0);
+            gl_FragColor.rgb += uRimColor * fresnel * keyBias * uRimStrength * ${rimScale.toFixed(2)};
+            // Enforce museum floor so shadow facets never crush to pure #000000 black
+            gl_FragColor.rgb = max(gl_FragColor.rgb, vec3(0.020, 0.032, 0.038));
+          }
+          #include <dithering_fragment>`
+        );
+    };
+  }
 
-    // 1. Infinite Dark Stone Gallery Floor
-    const floorGeo = new THREE.PlaneGeometry(58, 58);
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x0f1518,
-      roughness: 0.92,
-      metalness: 0.06,
-      envMapIntensity: 0.22,
-    });
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = FLOOR_Y;
-    floor.receiveShadow = false;
-    this.scene.add(floor);
-
-    const basaltMat = new THREE.MeshStandardMaterial({
-      color: 0x182024,
-      roughness: 0.88,
-      metalness: 0.08,
-      envMapIntensity: 0.4,
-    });
-    const trimBrassMat = new THREE.MeshStandardMaterial({
-      color: 0xa28858,
-      roughness: 0.30,
-      metalness: 0.88,
-      envMapIntensity: 1.25,
-    });
-    const gunmetalMat = new THREE.MeshStandardMaterial({
-      color: 0x22292d,
-      roughness: 0.42,
-      metalness: 0.72,
-      envMapIntensity: 0.9,
-    });
-
-    // 2. Composite Foreground Basalt Pedestal & Rippling Water Basin directly beneath the compact sculpture
-    const basinGroup = new THREE.Group();
-    basinGroup.position.set(SCULPTURE_CENTER.x, FLOOR_Y, SCULPTURE_CENTER.z);
-
-    const lowerBase = new THREE.Mesh(new THREE.CylinderGeometry(1.78, 1.92, 0.12, 48), basaltMat);
-    lowerBase.position.y = 0.06;
-    basinGroup.add(lowerBase);
-
-    const rimPoints = [
-      new THREE.Vector2(1.42, 0.12),
-      new THREE.Vector2(1.68, 0.12),
-      new THREE.Vector2(1.65, 0.28),
-      new THREE.Vector2(1.46, 0.28),
-      new THREE.Vector2(1.44, 0.19),
-      new THREE.Vector2(1.42, 0.19),
-    ];
-    const rimMesh = new THREE.Mesh(new THREE.LatheGeometry(rimPoints, 56), basaltMat);
-    basinGroup.add(rimMesh);
-
-    const brassRing = new THREE.Mesh(new THREE.TorusGeometry(1.46, 0.014, 12, 64), trimBrassMat);
-    brassRing.rotation.x = Math.PI / 2;
-    brassRing.position.y = 0.285;
-    basinGroup.add(brassRing);
-
-    this.waterMaterial = createWaterShaderMaterial();
-    const waterMesh = new THREE.Mesh(new THREE.CircleGeometry(1.45, 64), this.waterMaterial);
-    waterMesh.rotation.x = -Math.PI / 2;
-    waterMesh.position.y = 0.21;
-    basinGroup.add(waterMesh);
-
-    this.scene.add(basinGroup);
-
-    // 2B. Composite Museum Projection Spotlight Lamp Pedestal at LIGHT_POS (visually explains Lamp -> Sculpture -> Scroll!)
-    const lampPedestal = new THREE.Group();
-    lampPedestal.position.set(LIGHT_POS.x, FLOOR_Y, LIGHT_POS.z);
-
-    const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.09, 32), basaltMat);
-    lampBase.position.y = 0.045;
-    lampPedestal.add(lampBase);
-
-    const stemHeight = Math.max(0.18, LIGHT_POS.y - FLOOR_Y);
-    const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.048, stemHeight, 20), trimBrassMat);
-    lampStem.position.y = stemHeight * 0.5;
-    lampPedestal.add(lampStem);
-
-    const lampHead = new THREE.Group();
-    lampHead.position.y = stemHeight;
-    lampPedestal.add(lampHead);
-    lampPedestal.updateMatrixWorld(true);
-    // Aim lamp housing along exact projection ray toward world-space SCROLL_CENTER
-    lampHead.lookAt(SCROLL_CENTER);
-
-    const lampBody = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.11, 0.34, 24), gunmetalMat);
-    lampBody.rotation.x = Math.PI / 2;
-    lampBody.position.z = -0.08;
-    lampHead.add(lampBody);
-
-    const lampBezel = new THREE.Mesh(new THREE.TorusGeometry(0.148, 0.016, 12, 32), trimBrassMat);
-    lampBezel.position.z = 0.09;
-    lampHead.add(lampBezel);
-
-    const lampLens = new THREE.Mesh(
-      new THREE.CircleGeometry(0.138, 28),
-      new THREE.MeshBasicMaterial({ color: 0xffefc9 })
-    );
-    lampLens.position.z = 0.085;
-    lampHead.add(lampLens);
-
-    // Ultra-subtle volumetric optical light cone bridging Lamp -> Floating Sculpture
-    const beamLen = LIGHT_POS.distanceTo(SCULPTURE_CENTER) * 1.05;
-    const beamGeo = new THREE.CylinderGeometry(0.14, 1.32, beamLen, 32, 1, true);
-    beamGeo.translate(0, -beamLen * 0.5, 0);
-    beamGeo.rotateX(-Math.PI / 2);
-    const beamMat = new THREE.MeshBasicMaterial({
-      color: 0xffeed0,
-      transparent: true,
-      opacity: 0.032,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const beamMesh = new THREE.Mesh(beamGeo, beamMat);
-    beamMesh.position.z = 0.09;
-    lampHead.add(beamMesh);
-
-    this.scene.add(lampPedestal);
-
-    // 3. Background Grand Xuan Paper Scroll Installation (Elevated & Unobstructed Hero Canvas)
-    const scrollGroup = new THREE.Group();
-    scrollGroup.position.copy(SCROLL_CENTER);
-
-    // Silk brocade outer mounting backing (绫绢装裱)
-    const mountMat = new THREE.MeshStandardMaterial({
-      color: 0xd9cfb9,
-      roughness: 0.90,
-      metalness: 0.02,
-      envMapIntensity: 0.04,
-    });
-    const mountMesh = new THREE.Mesh(new THREE.BoxGeometry(SCROLL_W + 0.62, SCROLL_H + 0.66, 0.06), mountMat);
-    mountMesh.position.z = -0.04;
-    scrollGroup.add(mountMesh);
-
-    // Dark ebony/walnut scroll rollers (top & bottom) + antique brass end caps
-    const walnutMat = new THREE.MeshStandardMaterial({
-      color: 0x261c16,
-      roughness: 0.52,
-      metalness: 0.08,
-      envMapIntensity: 0.45,
-    });
-
-    const rollerLen = SCROLL_W + 1.05;
-    for (const sign of [-1, 1]) {
-      const yPos = sign * (SCROLL_H * 0.5 + 0.36);
-      const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, rollerLen, 24), walnutMat);
-      roller.rotation.z = Math.PI / 2;
-      roller.position.set(0, yPos, 0.02);
-      scrollGroup.add(roller);
-
-      for (const endSign of [-1, 1]) {
-        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.125, 0.24, 24), trimBrassMat);
-        cap.rotation.z = Math.PI / 2;
-        cap.position.set(endSign * (rollerLen * 0.5 + 0.09), yPos, 0.02);
-        scrollGroup.add(cap);
-      }
-    }
-
-    // Subtle gallery suspension rods above top roller
-    for (const xSign of [-1, 1]) {
-      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 3.6, 8), trimBrassMat);
-      cord.position.set(xSign * (SCROLL_W * 0.42), SCROLL_H * 0.5 + 2.15, 0.0);
-      scrollGroup.add(cord);
-    }
-
-    // Dark gallery shadow backdrop wall behind the scroll
-    const backWallMat = new THREE.MeshStandardMaterial({
-      color: 0x101619,
-      roughness: 0.96,
-      metalness: 0.02,
-      envMapIntensity: 0.06,
-    });
-    const backWall = new THREE.Mesh(new THREE.PlaneGeometry(34, 20), backWallMat);
-    backWall.position.set(0, 0.0, -0.35);
-    scrollGroup.add(backWall);
-
-    // Main Xuan Paper Shadow-Receiving Canvas (zero IBL & fog so shadows drop to pure sumi-ink black!)
-    const paperCanvas = createXuanPaperCanvas(1024, 640);
-    const paperTex = new THREE.CanvasTexture(paperCanvas);
-    paperTex.colorSpace = THREE.SRGBColorSpace;
-    paperTex.anisotropy = maxAniso;
-    this.xuanPaperTex = paperTex;
-
-    const softShadowTaps = this.isSoftwareGl ? 8 : 16;
-
-    const scrollPaperMat = new THREE.MeshStandardMaterial({
-      map: paperTex,
-      roughness: 0.98,
-      metalness: 0.0,
-      envMapIntensity: 0.0,
-      fog: false,
-    });
-    applySoftShadowPenumbraShader(scrollPaperMat, softShadowTaps);
-    const scrollPaperMesh = new THREE.Mesh(new THREE.PlaneGeometry(SCROLL_W, SCROLL_H), scrollPaperMat);
-    scrollPaperMesh.receiveShadow = true;
-    scrollPaperMesh.castShadow = false;
-    scrollGroup.add(scrollPaperMesh);
-
-    // Dedicated Deep-Ink Soft Shadow Layer directly over Xuan paper for rich, optically diffused sumi-ink edges
-    const inkShadowMat = new THREE.ShadowMaterial({
-      color: 0x050809,
-      opacity: 0.82,
-      transparent: true,
-      depthWrite: false,
-      fog: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    applySoftShadowPenumbraShader(inkShadowMat, softShadowTaps);
-    const inkShadowMesh = new THREE.Mesh(new THREE.PlaneGeometry(SCROLL_W, SCROLL_H), inkShadowMat);
-    inkShadowMesh.position.z = 0.004;
-    inkShadowMesh.receiveShadow = true;
-    inkShadowMesh.castShadow = false;
-    inkShadowMesh.renderOrder = 1;
-    scrollGroup.add(inkShadowMesh);
-
-    // Dynamic Locked-Shadow Highlight Layer (highlights strictly the locked fragments' shadows on Xuan paper)
-    this.lockedShadowCanvas = document.createElement('canvas');
-    this.lockedShadowCanvas.width = 1024;
-    this.lockedShadowCanvas.height = 640;
-    this.lockedShadowCtx = this.lockedShadowCanvas.getContext('2d')!;
-    this.lockedShadowTex = new THREE.CanvasTexture(this.lockedShadowCanvas);
-    this.lockedShadowTex.minFilter = THREE.LinearFilter;
-    this.lockedShadowTex.magFilter = THREE.LinearFilter;
-    this.lockedShadowMaterial = createLockedShadowHighlightMaterial(this.lockedShadowTex);
-    const lockedShadowMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(SCROLL_W, SCROLL_H),
-      this.lockedShadowMaterial
-    );
-    lockedShadowMesh.position.z = 0.008;
-    lockedShadowMesh.renderOrder = 2;
-    scrollGroup.add(lockedShadowMesh);
-
-    // Reveal Ink-Bleed GLSL Overlay (renders above shadow only during post-solve REVEAL / POSTCARD bloom)
-    const dummyTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+  private buildUnifiedStage(): void {
+    const dummyTex = new THREE.DataTexture(new Uint8Array([16, 24, 28, 255]), 1, 1);
     dummyTex.needsUpdate = true;
-    this.revealMaterial = createRevealShaderMaterial(dummyTex, dummyTex, paperTex);
-    const revealMesh = new THREE.Mesh(new THREE.PlaneGeometry(SCROLL_W, SCROLL_H), this.revealMaterial);
-    revealMesh.position.z = 0.012;
-    revealMesh.renderOrder = 3;
-    scrollGroup.add(revealMesh);
 
-    this.scene.add(scrollGroup);
+    // 1. Full-Bleed Deep Sumi-Ink Stage Backdrop (#0E1317 -> #1B252A) with live bottom-25% Li River reflections!
+    const aspect =
+      (this.container.clientWidth || window.innerWidth) /
+      Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.backdropMaterial = createInkBackdropMaterial(dummyTex, this.shadowRT.texture);
+    this.backdropMaterial.uniforms.uViewportAspect.value = aspect;
+    this.backdropMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.backdropMaterial);
+    this.backdropMesh.frustumCulled = false;
+    this.backdropMesh.layers.set(LAYER_STAGE);
+    this.backdropMesh.renderOrder = -100;
+    this.scene.add(this.backdropMesh);
 
-    // 4. Floating Sculpture Container Groups (centered on exact optical ray from LIGHT_POS -> SCROLL_CENTER)
-    this.sculptureGroup.position.copy(SCULPTURE_CENTER);
-    this.layer2Group.position.copy(SCULPTURE_CENTER);
-    this.lockedGroup.position.copy(SCULPTURE_CENTER);
+    // 2. Unified Center Composite Veil (backlit Xuan-paper scroll curtain with generous "留白" margins)
+    // Inner projection window aligns 100% pixel-exact behind the 3D jade cluster along perspective rays!
+    this.compositeMaterial = createUnifiedCompositeMaterial(
+      this.shadowRT.texture,
+      dummyTex,
+      dummyTex,
+      new THREE.Vector2(this.shadowRT.width, this.shadowRT.height),
+      VEIL_PROJ_RECT,
+      dummyTex
+    );
+    this.compositeVeilMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(VEIL_CANVAS_W, VEIL_CANVAS_H),
+      this.compositeMaterial
+    );
+    this.compositeVeilMesh.position.set(STAGE_CENTER.x, STAGE_CENTER.y + VEIL_OFFSET_Y, VEIL_Z);
+    this.compositeVeilMesh.layers.set(LAYER_STAGE);
+    this.compositeVeilMesh.renderOrder = -5;
+    this.scene.add(this.compositeVeilMesh);
+
+    // 3. Centered 3D Interlocking Jigsaw Assembly Cluster (same center as composite & reveal!)
+    this.sculptureGroup.position.copy(STAGE_CENTER);
+    this.layer2Group.position.copy(STAGE_CENTER);
+    this.lockedGroup.position.copy(STAGE_CENTER);
     this.scene.add(this.sculptureGroup);
     this.scene.add(this.layer2Group);
     this.scene.add(this.lockedGroup);
 
-    // 5. Subtle Atmospheric Light-Beam Dust Motes
-    const moteCount = 85;
-    const positions = new Float32Array(moteCount * 3);
-    for (let i = 0; i < moteCount; i++) {
-      const t = 0.08 + Math.random() * 0.88;
-      positions[i * 3] = THREE.MathUtils.lerp(LIGHT_POS.x, SCROLL_CENTER.x, t) + (Math.random() - 0.5) * (1.2 + t * 5.8);
-      positions[i * 3 + 1] = THREE.MathUtils.lerp(LIGHT_POS.y, SCROLL_CENTER.y, t) + (Math.random() - 0.5) * (0.9 + t * 3.8);
-      positions[i * 3 + 2] = THREE.MathUtils.lerp(LIGHT_POS.z, SCROLL_CENTER.z, t) + (Math.random() - 0.5) * 1.4;
+    // 4. Minimal Non-Distracting Peripheral Golden Motes (only 18 tiny particles outside puzzle center!)
+    const sparkCount = 18;
+    const positions = new Float32Array(sparkCount * 3);
+    const scales = new Float32Array(sparkCount);
+    const phases = new Float32Array(sparkCount);
+    const warmth = new Float32Array(sparkCount);
+
+    for (let i = 0; i < sparkCount; i++) {
+      // Distribute strictly around an outer elliptical halo so ZERO motes cross over the center pieces
+      const angle = (i / sparkCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.28;
+      const rx = 3.55 + Math.random() * 1.45;
+      const ry = 2.05 + Math.random() * 0.95;
+      positions[i * 3] = STAGE_CENTER.x + Math.cos(angle) * rx;
+      positions[i * 3 + 1] = STAGE_CENTER.y + Math.sin(angle) * ry;
+      positions[i * 3 + 2] = STAGE_CENTER.z - 1.2 + (Math.random() - 0.5) * 2.2;
+
+      scales[i] = 0.36 + Math.random() * 0.38;
+      phases[i] = Math.random();
+      warmth[i] = 0.55 + Math.random() * 0.45;
     }
-    const moteGeo = new THREE.BufferGeometry();
-    moteGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const moteMat = new THREE.PointsMaterial({
-      color: 0xe9dcb9,
-      size: 0.036,
-      transparent: true,
-      opacity: 0.3,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    this.dustPoints = new THREE.Points(moteGeo, moteMat);
-    this.scene.add(this.dustPoints);
+
+    const sparksGeo = new THREE.BufferGeometry();
+    sparksGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    sparksGeo.setAttribute('aScale', new THREE.BufferAttribute(scales, 1));
+    sparksGeo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+    sparksGeo.setAttribute('aWarmth', new THREE.BufferAttribute(warmth, 1));
+
+    this.sparksMaterial = createGoldenSparksMaterial();
+    this.sparksMaterial.uniforms.uPixelRatio.value = this.renderer.getPixelRatio();
+    this.sparksPoints = new THREE.Points(sparksGeo, this.sparksMaterial);
+    this.sparksPoints.layers.set(LAYER_STAGE);
+    this.sparksPoints.renderOrder = 2;
+    this.scene.add(this.sparksPoints);
+
+    // 5. Volumetric Tyndall Light Beam Shafts ("丁达尔光束 / 体积光") unifying sculptures & misty ink backdrop
+    this.tyndallMaterial = createTyndallBeamsMaterial();
+    this.tyndallMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.tyndallMaterial);
+    this.tyndallMesh.frustumCulled = false;
+    this.tyndallMesh.layers.set(LAYER_STAGE);
+    this.tyndallMesh.renderOrder = 6;
+    this.scene.add(this.tyndallMesh);
   }
 
-  private updateCameraForAspect(aspect: number): void {
-    const vFov = THREE.MathUtils.degToRad(38);
-    const hFov = 2 * Math.atan(Math.tan(vFov * 0.5) * aspect);
+  private computeFovForExtent(reqHalfW: number, reqHalfH: number, aspect: number): number {
+    const tanHalfV = Math.max(reqHalfH / SHADOW_EYE_DIST, reqHalfW / (SHADOW_EYE_DIST * Math.max(0.35, aspect)));
+    return THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(tanHalfV)), 20, 76);
+  }
 
-    // 1. Wide Gallery Stage View: frames BOTH grand elevated scroll AND lower-left floating sculpture with ZERO overlap
-    const reqStageW = 5.2 / Math.tan(hFov * 0.5);
-    const reqStageH = 5.25 / Math.tan(vFov * 0.5);
-    const stageDist = Math.max(15.2, reqStageW, reqStageH);
-    const isPortrait = aspect < 0.95;
-
-    if (isPortrait) {
-      this.camStagePos.set(0.45, 2.55, SCROLL_CENTER.z + stageDist + 1.0);
-      this.camStageTarget.set(-0.15, 1.85, -2.5);
-    } else {
-      this.camStagePos.set(2.15, 2.75, SCROLL_CENTER.z + stageDist + 0.6);
-      this.camStageTarget.set(-0.25, 1.92, -2.6);
-    }
-
-    // 2. Pure Frontal Scroll Focus View & Reveal View: sculpture sits completely below frustum so scroll is 100% unobstructed
-    const reqScrollW = 5.05 / Math.tan(hFov * 0.5);
-    const reqScrollH = 3.55 / Math.tan(vFov * 0.5);
-    const scrollDist = Math.max(9.2, reqScrollW, reqScrollH);
-
-    this.camScrollPos.set(0.0, SCROLL_CENTER.y, SCROLL_CENTER.z + scrollDist + 0.35);
-    this.camScrollTarget.set(0.0, SCROLL_CENTER.y, SCROLL_CENTER.z);
-
-    this.camRevealPos.set(0.0, SCROLL_CENTER.y, SCROLL_CENTER.z + scrollDist);
-    this.camRevealTarget.set(0.0, SCROLL_CENTER.y, SCROLL_CENTER.z);
+  private updateFovTargetsForAspect(aspect: number): void {
+    // Frames the expanded Xuan-paper scroll curtain + compact floating jade pieces cleanly above the 25% Li River!
+    this.stageFovDeg = this.computeFovForExtent(7.10, 4.45, aspect);
+    this.focusFovDeg = this.computeFovForExtent(5.65, 3.60, aspect);
+    this.revealFovDeg = this.computeFovForExtent(5.25, 3.35, aspect);
   }
 
   /**
-   * Build extruded 3D polyhedral fragments via EXACT Inverse-Perspective Projection Slicing
-   * along rays from LIGHT_POS -> SCROLL_CENTER so at Identity rotation every vertex casts its
-   * shadow onto the exact 1:1 target coordinate (u, v) on the grand Xuan-paper scroll!
+   * Shifts the perspective projection frustum vertically without moving the camera eye or tilting
+   * its optical axis — keeping 100% 1:1 ray alignment with shadowCam & compositeVeilMesh while
+   * suspending the compact 3D sculpture gracefully in the upper-middle sky above the Li River!
+   */
+  private applyCameraFraming(): void {
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.camera.fov = this.currentFovDeg;
+    if (Math.abs(this.currentViewOffsetY) > 0.0005) {
+      this.camera.setViewOffset(w, h, 0, Math.round(h * this.currentViewOffsetY), w, h);
+    } else {
+      this.camera.clearViewOffset();
+    }
+    this.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * Builds extruded, crisply beveled 3D interlocking jigsaw puzzle pieces along exact perspective rays
+   * from the shared camera/shadow eye `(0, 0.08, SHADOW_EYE_DIST)` through `z = 0`, guaranteeing
+   * 1:1 alignment with the unified shadow composite and real-photo reveal directly behind them!
    */
   private buildPiecesIntoGroup(
     targetGroup: THREE.Group,
@@ -772,70 +940,86 @@ export class ShadowPuzzleEngine {
   ): void {
     this.clearGroup(targetGroup);
 
-    // Map level depthSpread (~2.75..6.4) smoothly to optical parallax spread around SCULPTURE_RAY_T0
-    // Tutorial stays gentle (~0.72×), while higher tiers disperse neighboring shards much wider!
-    const spreadScale = THREE.MathUtils.clamp(depthSpread / 3.8, 0.65, 1.85);
+    const spreadScale = THREE.MathUtils.clamp(depthSpread / 4.2, 0.62, 1.45);
 
+    let pieceIdx = 0;
     for (const piece of pieces) {
+      pieceIdx += 1;
       if (piece.points.length < 3) continue;
 
       const tk = THREE.MathUtils.clamp(
-        SCULPTURE_RAY_T0 + piece.depthFactor * SCULPTURE_RAY_SPREAD * spreadScale + zShift * 0.018,
-        0.175,
-        0.375
+        1.0 + piece.depthFactor * DEPTH_SPREAD_BASE * spreadScale + zShift * 0.06,
+        0.72,
+        1.28
       );
-      const dt = tk - SCULPTURE_RAY_T0;
 
-      // Project silhouette polygon onto the flat XY slice plane at ray parameter tk
       const shape = new THREE.Shape();
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       piece.points.forEach(([u, v], idx) => {
-        const x = tk * (u - 0.5) * SCROLL_W;
-        const y = tk * (v - 0.5) * SCROLL_H;
+        const x = tk * (u - 0.5) * DISPLAY_W;
+        const y = tk * (v - 0.5) * DISPLAY_H;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
         if (idx === 0) shape.moveTo(x, y);
         else shape.lineTo(x, y);
       });
       shape.closePath();
 
-      // Sleek sculpted thickness keeps perspective shadow edges razor-sharp without bloating fine pagoda/arch details
-      const sculptedDepth = Math.max(0.028, piece.thickness * 0.16);
+      // Sleek, refined architectural jade plaque thickness with delicate 4-segment rounded bevels
+      // (Total Z thickness = depth + 2 * bevelThickness ≈ 0.075–0.10: crisp, graceful jade tablet, never bulky!)
+      const minSpan = Math.max(0.05, Math.min(maxX - minX, maxY - minY));
+      const sculptedDepth = THREE.MathUtils.clamp(piece.thickness * 0.24, 0.042, 0.068) * tk;
+      const safeBevelSize = Math.min(0.018 * tk, minSpan * 0.14);
+      const safeBevelThickness = Math.min(0.018 * tk, sculptedDepth * 0.36);
       const extrudeSettings: THREE.ExtrudeGeometryOptions = {
         depth: sculptedDepth,
         bevelEnabled: true,
-        bevelThickness: 0.007,
-        bevelSize: Math.min(0.0032, (piece.bevelSize ?? 0.015) * 0.22),
-        bevelSegments: 2,
-        curveSegments: 8,
+        bevelThickness: safeBevelThickness,
+        bevelSize: safeBevelSize,
+        bevelSegments: 4,
+        curveSegments: 10,
       };
 
       const geom = new THREE.ExtrudeGeometry(shape, extrudeSettings);
       geom.translate(0, 0, -sculptedDepth * 0.5);
       geom.computeVertexNormals();
 
-      // Normalize UV scale for crisp stone/bronze texture tiling on compact miniature sculpture
       const uvAttr = geom.attributes.uv;
       if (uvAttr) {
         for (let i = 0; i < uvAttr.count; i++) {
-          uvAttr.setXY(i, uvAttr.getX(i) * 1.45, uvAttr.getY(i) * 1.45);
+          uvAttr.setXY(i, uvAttr.getX(i) * 0.55, uvAttr.getY(i) * 0.55);
         }
         uvAttr.needsUpdate = true;
       }
 
-      const baseMat = piece.material === 'bronze' ? this.bronzeMaterial : this.slateMaterial;
-      const mat = baseMat.clone();
-      const mesh = new THREE.Mesh(geom, mat);
+      // Split into [0: Flat Front Cap (+Z), 1: Flat Back Cap (-Z), 2: Smoothly Rounded Bevels & Sidewalls]
+      // ZERO cap vertex distortion — caps stay 100% flat & clean, bevel strips get silky smoothed normals!
+      partitionExtrudeFrontBackSide(geom);
+      smoothBevelNormals(geom);
+      const basePos = new THREE.Vector3(0, 0, SHADOW_EYE_DIST * (1 - tk));
 
-      // Exact optical center offset relative to SCULPTURE_CENTER along LIGHT_TO_SCROLL ray
-      const basePos = LIGHT_TO_SCROLL.clone().multiplyScalar(dt);
+      const frontMat = this.frontMaterial.clone();
+      const backMat = this.backMaterial.clone();
+      const edgeMat = this.edgeMaterial.clone();
+      // Keep flat front face calm & pure; concentrate subtle warm-gold rim cleanly on the rounded bevels & sides!
+      this.attachRimShader(frontMat, 0.28);
+      this.attachRimShader(backMat, 0.24);
+      this.attachRimShader(edgeMat, 1.35);
+
+      const mesh = new THREE.Mesh(geom, [frontMat, backMat, edgeMat]);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.layers.set(LAYER_UNLOCKED);
+
       const depthSign = Math.sign(piece.depthFactor || 1);
       mesh.position.copy(basePos);
       mesh.userData.basePos = basePos;
       mesh.userData.depthSign = depthSign;
-      mesh.castShadow = true;
-      // Avoid fragment-to-fragment self-shadow acne so shadow.normalBias can stay ultra-low for airtight, razor-sharp ink projection
-      mesh.receiveShadow = false;
       targetGroup.add(mesh);
 
-      // Pre-sample up to 6 representative perimeter vertices for exact real-time projected shadow alignment checks
+      // Sample up to 6 representative perimeter points for real-time alignment locking
       const sampleLocalPts: THREE.Vector3[] = [];
       const sampleTargetUv: Array<[number, number]> = [];
       const ptCount = piece.points.length;
@@ -843,8 +1027,8 @@ export class ShadowPuzzleEngine {
       for (let s = 0; s < sampleCount; s++) {
         const pIdx = Math.floor((s * ptCount) / sampleCount);
         const [u, v] = piece.points[pIdx];
-        const lx = tk * (u - 0.5) * SCROLL_W;
-        const ly = tk * (v - 0.5) * SCROLL_H;
+        const lx = tk * (u - 0.5) * DISPLAY_W;
+        const ly = tk * (v - 0.5) * DISPLAY_H;
         sampleLocalPts.push(new THREE.Vector3(basePos.x + lx, basePos.y + ly, basePos.z));
         sampleTargetUv.push([u, v]);
       }
@@ -856,7 +1040,9 @@ export class ShadowPuzzleEngine {
         piece,
         basePos,
         depthSign,
-        baseEmissiveColor: mat.emissive.clone(),
+        frontMat,
+        backMat,
+        edgeMat,
         edgeLines: null,
         sampleLocalPts,
         sampleTargetUv,
@@ -873,7 +1059,6 @@ export class ShadowPuzzleEngine {
     while (group.children.length > 0) {
       const child = group.children[0] as THREE.Mesh;
       group.remove(child);
-      // Dispose any lazily attached edge highlight LineSegments without disposing the shared line material
       for (const sub of child.children) {
         if ((sub as THREE.LineSegments).isLineSegments) {
           (sub as THREE.LineSegments).geometry?.dispose();
@@ -888,83 +1073,125 @@ export class ShadowPuzzleEngine {
     }
   }
 
-  private clearLockedShadowOverlay(): void {
-    if (!this.lockedShadowCtx) return;
-    this.lockedShadowCtx.clearRect(0, 0, this.lockedShadowCanvas.width, this.lockedShadowCanvas.height);
-    this.lockedShadowTex.needsUpdate = true;
-    this.lockedShadowFlash = 0;
-    if (this.lockedShadowMaterial) {
-      this.lockedShadowMaterial.uniforms.uFlash.value = 0;
-      this.lockedShadowMaterial.uniforms.uOpacity.value = 0;
-    }
-  }
+  /**
+   * Renders the real-time perspective shadow of ALL 3D interlocking jigsaw pieces into `shadowRT`:
+   * - R channel: all active pieces (unlocked + locked)
+   * - G channel: strictly locked pieces (for luminous antique-gold shadow highlight!)
+   */
+  private renderShadowPass(): void {
+    const prevBg = this.scene.background;
+    const prevAutoClear = this.renderer.autoClear;
 
-  private redrawLockedShadowOverlay(recentFragments: FragmentRecord[]): void {
-    const ctx = this.lockedShadowCtx;
-    const w = this.lockedShadowCanvas.width;
-    const h = this.lockedShadowCanvas.height;
-    ctx.clearRect(0, 0, w, h);
+    this.scene.background = null;
 
-    const drawPolygon = (points: Array<[number, number]>) => {
-      if (points.length < 3) return;
-      ctx.beginPath();
-      points.forEach(([u, v], idx) => {
-        const px = u * w;
-        const py = (1 - v) * h;
-        if (idx === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      });
-      ctx.closePath();
-      ctx.fill();
-    };
+    this.renderer.setRenderTarget(this.shadowRT);
+    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.autoClear = true;
+    this.renderer.clear(true, true, false);
 
-    // R channel: union of all currently locked fragments' exact projected shadows
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = 'rgb(255, 0, 0)';
-    for (const rec of this.fragments) {
-      if (rec.locked) {
-        drawPolygon(rec.piece.points);
-      }
+    // Pass 1: All active 3D jigsaw fragments (unlocked + locking + fused) -> Red channel
+    this.shadowCam.layers.disableAll();
+    this.shadowCam.layers.enable(LAYER_UNLOCKED);
+    this.shadowCam.layers.enable(LAYER_LOCKED);
+    this.shadowCam.layers.enable(LAYER_LOCKED_FUSED);
+    this.scene.overrideMaterial = this.shadowRedMat;
+    this.renderer.render(this.scene, this.shadowCam);
+
+    // Pass 2: Locked & fused jigsaw fragments -> Additive Green channel (seamless unified whole!)
+    if (this.lockedCount > 0) {
+      this.shadowCam.layers.disableAll();
+      this.shadowCam.layers.enable(LAYER_LOCKED);
+      this.shadowCam.layers.enable(LAYER_LOCKED_FUSED);
+      this.scene.overrideMaterial = this.shadowGreenMat;
+      this.renderer.autoClear = false;
+      this.renderer.render(this.scene, this.shadowCam);
     }
 
-    // G channel: most recently locked fragment(s) for crisp golden lock-in pulse
-    if (recentFragments.length > 0) {
-      ctx.fillStyle = 'rgb(0, 255, 0)';
-      for (const rec of recentFragments) {
-        drawPolygon(rec.piece.points);
-      }
-    }
-    ctx.globalCompositeOperation = 'source-over';
-    this.lockedShadowTex.needsUpdate = true;
+    // Restore main scene render state
+    this.scene.overrideMaterial = null;
+    this.scene.background = prevBg;
+    this.renderer.autoClear = prevAutoClear;
+    this.renderer.setRenderTarget(null);
   }
 
   private lockFragment(rec: FragmentRecord): void {
     if (rec.locked) return;
-    // Preserve exact world transform on the locking frame, then smoothly settle into true solved pose
     this.lockedGroup.attach(rec.mesh);
+    rec.mesh.layers.set(LAYER_LOCKED);
     rec.locked = true;
     rec.lockAnimT = 0;
     rec.lockFlash = 1.0;
     rec.lockStartPos.copy(rec.mesh.position);
     rec.lockStartQuat.copy(rec.mesh.quaternion);
-
-    // Lazily build crisp gilded bevel edge outline on the locked 3D stone
-    if (!rec.edgeLines) {
-      const edgesGeo = new THREE.EdgesGeometry(rec.mesh.geometry, 28);
-      const lines = new THREE.LineSegments(edgesGeo, this.lockedEdgeMaterial);
-      lines.raycast = () => {};
-      rec.mesh.add(lines);
-      rec.edgeLines = lines;
-    }
-    rec.edgeLines.visible = true;
     this.lockedCount += 1;
   }
 
-  private evaluateFragmentLocks(peaksErrDeg: number, layer2ErrDeg: number): void {
+  private updateShadowCameraAndBeams(): void {
+    const lr = this.currentLevel.lightRule;
+    const hasLight = Boolean(lr?.enabled);
+    const targetTilt = lr?.targetTiltY ?? 0;
+    const tiltDelta = hasLight ? this.lightTiltY - targetTilt : 0;
+    const phi = tiltDelta * 0.42;
+
+    this.shadowCam.position.set(
+      STAGE_CENTER.x,
+      STAGE_CENTER.y + Math.sin(phi) * SHADOW_EYE_DIST,
+      STAGE_CENTER.z + Math.cos(phi) * SHADOW_EYE_DIST
+    );
+    this.shadowCam.lookAt(STAGE_CENTER);
+    this.shadowCam.updateMatrixWorld(true);
+
+    const visualTilt = hasLight ? this.lightTiltY : this.lightTiltY * 0.6;
+    this.keyLanternLight.position.set(-3.1, 3.8 + visualTilt * 2.1, 6.6);
+    this.backdropMaterial.uniforms.uLightTilt.value = visualTilt;
+    this.tyndallMaterial.uniforms.uLightTilt.value = visualTilt;
+    this.compositeMaterial.uniforms.uLightTilt.value = visualTilt;
+  }
+
+  private evaluateFragmentLocks(
+    peaksErrDeg: number,
+    layer2ErrDeg: number,
+    lightErrDeg: number
+  ): void {
     if (this.phase !== 'PLAYING' || !this.userMoved || this.fragments.length === 0) return;
     if (this.lockedCount >= this.fragments.length) return;
 
     const gate = LOCK_GATES[this.currentLevel.difficultyTier];
+    const simLock = Boolean(
+      this.currentLevel.controlMode === 'DUAL_LAYER' &&
+        this.currentLevel.dualLayerRule?.requireSimultaneousLock
+    );
+
+    if (simLock) {
+      // 「同帧合契」禁单锁：所有参与维度未同时入微区间前，严禁单层碎片先行锁定
+      const simGate = Math.max(this.currentLevel.toleranceDeg * 1.4, 3.2);
+      if (Math.max(peaksErrDeg, layer2ErrDeg, lightErrDeg) > simGate) {
+        return;
+      }
+    }
+
+    // 统一通关锁定同步：所有启用维度均进入关卡容差后，确保全量碎片齐锁（杜绝 33/34 通关）
+    if (Math.max(peaksErrDeg, layer2ErrDeg, lightErrDeg) <= this.currentLevel.toleranceDeg) {
+      let lockedAny = false;
+      for (const rec of this.fragments) {
+        if (!rec.locked) {
+          this.lockFragment(rec);
+          lockedAny = true;
+        }
+      }
+      if (lockedAny) {
+        this.lockedShadowFlash = 1.0;
+        this.compositeMaterial.uniforms.uLockFlash.value = 1.0;
+        this.audio.playPieceLockChime(1.0);
+        this.emitHudSnapshot(true);
+      }
+      return;
+    }
+
+    if (this.currentLevel.lightRule?.enabled && lightErrDeg > Math.min(gate.maxAngleDeg, 7.5)) {
+      return;
+    }
+
     if (
       peaksErrDeg > gate.maxAngleDeg &&
       (this.currentLevel.controlMode !== 'DUAL_LAYER' || layer2ErrDeg > gate.maxAngleDeg)
@@ -972,14 +1199,7 @@ export class ShadowPuzzleEngine {
       return;
     }
 
-    this.sculptureGroup.updateMatrixWorld(true);
-    if (this.layer2Group.visible) {
-      this.layer2Group.updateMatrixWorld(true);
-    }
-    this.lockedGroup.updateMatrixWorld(true);
-
-    const newlyLocked: FragmentRecord[] = [];
-    const scrollPlaneZ = SCROLL_CENTER.z;
+    let newlyLockedCount = 0;
 
     for (const rec of this.fragments) {
       if (rec.locked) continue;
@@ -987,24 +1207,25 @@ export class ShadowPuzzleEngine {
       if (groupErr > gate.maxAngleDeg) continue;
 
       const parentGroup = rec.homeGroup;
-      const parentPos = parentGroup.position;
       const parentQuat = parentGroup.quaternion;
+      const parentPos = parentGroup.position;
 
       let maxUvErr = 0;
       let valid = true;
 
       for (let i = 0; i < rec.sampleLocalPts.length; i++) {
-        this._worldPt.copy(rec.sampleLocalPts[i]).applyQuaternion(parentQuat).add(parentPos);
-        this._rayDir.subVectors(this._worldPt, LIGHT_POS);
-        if (this._rayDir.z >= -0.05) {
+        this._projWorldPt
+          .copy(rec.sampleLocalPts[i])
+          .applyQuaternion(parentQuat)
+          .add(parentPos);
+        this._projWorldPt.project(this.shadowCam);
+
+        if (this._projWorldPt.z < -1.0 || this._projWorldPt.z > 1.0) {
           valid = false;
           break;
         }
-        const t = (scrollPlaneZ - LIGHT_POS.z) / this._rayDir.z;
-        const projX = LIGHT_POS.x + t * this._rayDir.x;
-        const projY = LIGHT_POS.y + t * this._rayDir.y;
-        const u = 0.5 + (projX - SCROLL_CENTER.x) / SCROLL_W;
-        const v = 0.5 + (projY - SCROLL_CENTER.y) / SCROLL_H;
+        const u = 0.5 + this._projWorldPt.x * 0.5;
+        const v = 0.5 + this._projWorldPt.y * 0.5;
 
         const [tu, tv] = rec.sampleTargetUv[i];
         const err = Math.hypot(u - tu, v - tv);
@@ -1016,15 +1237,13 @@ export class ShadowPuzzleEngine {
 
       if (valid && maxUvErr <= gate.maxShadowUvErr) {
         this.lockFragment(rec);
-        newlyLocked.push(rec);
+        newlyLockedCount += 1;
       }
     }
 
-    if (newlyLocked.length > 0) {
-      this.redrawLockedShadowOverlay(newlyLocked);
+    if (newlyLockedCount > 0) {
       this.lockedShadowFlash = 1.0;
-      this.lockedShadowMaterial.uniforms.uFlash.value = 1.0;
-      this.lockedShadowMaterial.uniforms.uOpacity.value = 1.0;
+      this.compositeMaterial.uniforms.uLockFlash.value = 1.0;
       this.audio.playPieceLockChime(this.lockedCount / Math.max(1, this.fragments.length));
       this.emitHudSnapshot(true);
     }
@@ -1033,7 +1252,12 @@ export class ShadowPuzzleEngine {
   private getEffectiveErrors(): {
     peaksErrDeg: number;
     layer2ErrDeg: number;
-    combinedErrDeg: number;
+    lightErrDeg: number;
+    rawPeaksErr: number;
+    rawLayer2Err: number;
+    rawLightErr: number;
+    maxActiveErrDeg: number;
+    weightedProximity: number;
     unlockedL1: number;
     unlockedL2: number;
   } {
@@ -1046,14 +1270,43 @@ export class ShadowPuzzleEngine {
       }
     }
     const rawPeaksErr = angularDistanceDeg(this.currentQuat, IDENTITY_QUAT);
-    const rawLayer2Err = this.currentLevel.controlMode === 'DUAL_LAYER' ? Math.abs(this.layer2Deg) : 0;
-    const peaksErrDeg = this.fragments.length > 0 && unlockedL1 === 0 ? 0 : rawPeaksErr;
-    const layer2ErrDeg =
-      this.currentLevel.controlMode === 'DUAL_LAYER' && unlockedL2 === 0 ? 0 : rawLayer2Err;
+    const targetL2 = this.currentLevel.dualLayerRule?.targetLayer2Deg ?? 0;
+    const rawLayer2Err =
+      this.currentLevel.controlMode === 'DUAL_LAYER' ? Math.abs(this.layer2Deg - targetL2) : 0;
+    const lr = this.currentLevel.lightRule;
+    const rawLightErr = lr?.enabled ? Math.abs(this.lightTiltY - lr.targetTiltY) * lr.scaleDeg : 0;
+
+    // 始终以各启用维度的真实误差参与判定，严禁因部分或提前入锁掩盖未达容差的维度
+    const peaksErrDeg = rawPeaksErr;
+    const layer2ErrDeg = this.currentLevel.controlMode === 'DUAL_LAYER' ? rawLayer2Err : 0;
+    const lightErrDeg = lr?.enabled ? rawLightErr : 0;
+    const maxActiveErrDeg = Math.max(peaksErrDeg, layer2ErrDeg, lightErrDeg);
+
+    const pRot = THREE.MathUtils.clamp(1 - peaksErrDeg / 23.0, 0, 1);
+    const hasDual = this.currentLevel.controlMode === 'DUAL_LAYER';
+    const hasLight = Boolean(lr?.enabled);
+    let weightedProximity = pRot;
+    if (hasDual && hasLight) {
+      const pL2 = THREE.MathUtils.clamp(1 - layer2ErrDeg / 24.0, 0, 1);
+      const pLight = THREE.MathUtils.clamp(1 - lightErrDeg / 18.0, 0, 1);
+      weightedProximity = pRot * 0.44 + pL2 * 0.28 + pLight * 0.28;
+    } else if (hasDual) {
+      const pL2 = THREE.MathUtils.clamp(1 - layer2ErrDeg / 24.0, 0, 1);
+      weightedProximity = pRot * 0.56 + pL2 * 0.44;
+    } else if (hasLight) {
+      const pLight = THREE.MathUtils.clamp(1 - lightErrDeg / 18.0, 0, 1);
+      weightedProximity = pRot * 0.58 + pLight * 0.42;
+    }
+
     return {
       peaksErrDeg,
       layer2ErrDeg,
-      combinedErrDeg: Math.max(peaksErrDeg, layer2ErrDeg),
+      lightErrDeg,
+      rawPeaksErr,
+      rawLayer2Err,
+      rawLightErr,
+      maxActiveErrDeg,
+      weightedProximity,
       unlockedL1,
       unlockedL2,
     };
@@ -1066,6 +1319,7 @@ export class ShadowPuzzleEngine {
         rec.lockAnimT = 0;
         rec.lockFlash = 0;
         rec.homeGroup.add(rec.mesh);
+        rec.mesh.layers.set(LAYER_UNLOCKED);
         rec.mesh.position.copy(rec.basePos);
         rec.mesh.quaternion.copy(IDENTITY_QUAT);
         rec.mesh.scale.set(1, 1, 1);
@@ -1073,50 +1327,89 @@ export class ShadowPuzzleEngine {
       if (rec.edgeLines) {
         rec.edgeLines.visible = false;
       }
-      const mat = rec.mesh.material as THREE.MeshStandardMaterial;
-      mat.emissive.copy(rec.baseEmissiveColor);
-      mat.color.copy(this.unlockedTintColor);
+      this.restoreUnlockedFaceMaterials(rec, 0);
     }
     this.lockedCount = 0;
-    this.clearLockedShadowOverlay();
+    this.lockedShadowFlash = 0;
+    this.compositeMaterial.uniforms.uLockFlash.value = 0;
+  }
+
+  private restoreUnlockedFaceMaterials(rec: FragmentRecord, proximityGlow: number): void {
+    const { frontMat, backMat, edgeMat } = rec;
+
+    if (frontMat.map !== this.frontMaterial.map) {
+      frontMat.map = this.frontMaterial.map;
+      frontMat.bumpMap = this.frontMaterial.bumpMap;
+      frontMat.roughnessMap = this.frontMaterial.roughnessMap;
+      frontMat.needsUpdate = true;
+    }
+    frontMat.color.copy(this.frontMaterial.color);
+    frontMat.emissive.copy(this.frontMaterial.emissive);
+    frontMat.emissiveIntensity = this.frontMaterial.emissiveIntensity + proximityGlow * 0.05;
+    frontMat.roughness = this.frontMaterial.roughness;
+    frontMat.metalness = this.frontMaterial.metalness;
+
+    if (backMat.map !== this.backMaterial.map) {
+      backMat.map = this.backMaterial.map;
+      backMat.bumpMap = this.backMaterial.bumpMap;
+      backMat.roughnessMap = this.backMaterial.roughnessMap;
+      backMat.needsUpdate = true;
+    }
+    backMat.color.copy(this.backMaterial.color);
+    backMat.emissive.copy(this.backMaterial.emissive);
+    backMat.emissiveIntensity = this.backMaterial.emissiveIntensity + proximityGlow * 0.03;
+    backMat.roughness = this.backMaterial.roughness;
+    backMat.metalness = this.backMaterial.metalness;
+
+    if (edgeMat.map !== this.edgeMaterial.map) {
+      edgeMat.map = this.edgeMaterial.map;
+      edgeMat.bumpMap = this.edgeMaterial.bumpMap;
+      edgeMat.roughnessMap = this.edgeMaterial.roughnessMap;
+      edgeMat.needsUpdate = true;
+    }
+    edgeMat.color.copy(this.edgeMaterial.color);
+    edgeMat.emissive.copy(this.edgeMaterial.emissive);
+    edgeMat.emissiveIntensity = this.edgeMaterial.emissiveIntensity + proximityGlow * 0.05;
+    edgeMat.roughness = this.edgeMaterial.roughness;
+    edgeMat.metalness = this.edgeMaterial.metalness;
   }
 
   public loadLevel(levelId: number): void {
     const level = LEVELS.find((l) => l.id === levelId) ?? LEVELS[0];
     this.currentLevel = level;
 
-    // 1. Reset locked state & build 3D fragmented sculptures
+    // 1. Reset locked state & build interlocking 3D jigsaw puzzle pieces centered in the stage
     this.clearGroup(this.lockedGroup);
     this.fragments = [];
     this.lockedCount = 0;
-    this.clearLockedShadowOverlay();
+    this.lockedShadowFlash = 0;
 
     this.buildPiecesIntoGroup(this.sculptureGroup, level.pieces, level.depthSpread, 0, false);
     if (level.layer2Pieces && level.layer2Pieces.length > 0) {
-      this.buildPiecesIntoGroup(this.layer2Group, level.layer2Pieces, level.depthSpread * 0.92, 0.14, true);
+      this.buildPiecesIntoGroup(this.layer2Group, level.layer2Pieces, level.depthSpread * 0.9, 0.14, true);
       this.layer2Group.visible = true;
     } else {
       this.clearGroup(this.layer2Group);
       this.layer2Group.visible = false;
     }
 
-    // 2. Generate exact Silhouette Mask Texture + Styled Xuan-Paper Silhouette Print
+    // 2. Generate high-res anti-aliased Silhouette Mask Texture + Styled Pure-Black Xuan-Paper Silhouette Print
     this.currentSilhouetteTex?.dispose();
-    const silCanvas = createSilhouetteMaskCanvas(level, 1024, 640);
+    const silCanvas = createSilhouetteMaskCanvas(level, 1600, 1000);
     const silTex = new THREE.CanvasTexture(silCanvas);
     silTex.minFilter = THREE.LinearFilter;
     silTex.magFilter = THREE.LinearFilter;
     this.currentSilhouetteTex = silTex;
-    this.revealMaterial.uniforms.uSilhouetteTex.value = silTex;
+    this.compositeMaterial.uniforms.uSilhouetteTex.value = silTex;
 
     if (!this.silhouetteCanvases.has(level.id)) {
       this.silhouetteCanvases.set(level.id, createStyledSilhouetteCanvas(level, 1024, 640));
     }
 
-    // 3. Load procedural high-res Guilin painting + real landmark photography when configured
+    // 3. Load real Guilin landmark photography & generate matching full-bleed Chinese ink-wash backdrop
     this.loadLevelArtworkTexture(level);
 
-    // 4. Compute initial scrambled orientation directly (never spoil the complete target silhouette on level entry)
+    // 4. Initial scrambled orientation (zero silhouette spoiler on level entry)
     const [rx, ry, rz] = level.initialEulerDeg;
     this._euler.set(
       THREE.MathUtils.degToRad(rx),
@@ -1128,7 +1421,6 @@ export class ShadowPuzzleEngine {
     this.yaw2D = THREE.MathUtils.degToRad(ry);
     this.pitch2D = THREE.MathUtils.degToRad(rx);
 
-    // Start directly in the scrambled orientation so the Xuan paper always shows pure fragmented shadows
     this.currentQuat.copy(this.initialQuat);
     this.sculptureGroup.quaternion.copy(this.initialQuat);
     this.layer2Deg = level.initialLayer2Deg ?? 0;
@@ -1137,143 +1429,224 @@ export class ShadowPuzzleEngine {
     this.velX = 0;
     this.velY = 0;
     this.velZ = 0;
-    this.lightTiltY = 0;
+    this.lightTiltY = level.lightRule?.enabled ? level.lightRule.initialTiltY : 0;
     this.lastRollSliderDeg = 0;
     this.holdAlignedTime = 0;
     this.hintTimer = 0;
     this.hintNudgeActive = false;
     this.hintNudgeElapsed = 0;
-    this.hintNotice = null;
-    this.hintNoticeTimer = 0;
-    this.keysDown.clear();
+    this.hintDimTarget = null;
+    this.hintGuidanceText = '';
     this.elapsedSeconds = 0;
     this.hintsUsed = 0;
     this.userMoved = false;
     this.stars = 3;
-    this.scrollRevealMode = 'photo';
+    this.scrollRevealMode = 'illustration';
     this.postcardBlend = 1.0;
+    this.artStyleBlend = 1.0;
     this.phase = 'INTRO';
     this.phaseTime = 0;
 
-    // Reset reveal shader & begin subtle scrambled fragment entrance settle
-    this.revealMaterial.uniforms.uProgress.value = 0;
-    this.revealMaterial.uniforms.uProximityGlow.value = 0;
-    this.revealMaterial.uniforms.uHintAlpha.value = 0;
+    const duskWarmth = level.lightRule?.mood === 'dusk' ? 1.0 : 0.0;
+    this.compositeMaterial.uniforms.uProgress.value = 0;
+    this.compositeMaterial.uniforms.uArtStyleBlend.value = 1.0;
+    this.compositeMaterial.uniforms.uProximity.value = 0;
+    this.compositeMaterial.uniforms.uLockFlash.value = 0;
+    this.compositeMaterial.uniforms.uSolvedClean.value = 0;
+    this.compositeMaterial.uniforms.uHintGhost.value = 0;
+    this.backdropMaterial.uniforms.uProximity.value = 0;
+    this.backdropMaterial.uniforms.uReveal.value = 0;
+    this.backdropMaterial.uniforms.uDuskWarmth.value = duskWarmth;
+    this.tyndallMaterial.uniforms.uProximity.value = 0;
+    this.tyndallMaterial.uniforms.uFade.value = 1.0;
+    this.tyndallMaterial.uniforms.uDuskWarmth.value = duskWarmth;
+    this.rimUniforms.uRimColor.value.copy(this.moonRimColor);
+    this.rimUniforms.uRimStrength.value = 0.34;
+    this.keyLanternLight.color.copy(this.moonKeyColor);
+    this.frontSpecLight.color.setHex(0xa4bec6);
+    this.updateShadowCameraAndBeams();
     this.setFragmentsAppearance(0.05, 0.28, 0.0);
 
     this.audio.silenceLoop();
     this.emitHudSnapshot(true);
   }
 
-  private setRealPhotoTexture(source: HTMLCanvasElement | HTMLImageElement): void {
-    this.currentRealPhotoTex?.dispose();
-    const tex = new THREE.Texture(source);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-    tex.needsUpdate = true;
-    this.currentRealPhotoTex = tex;
-    this.revealMaterial.uniforms.uRealPhotoTex.value = tex;
-    this.revealMaterial.uniformsNeedUpdate = true;
+  /** Binds a full-bleed sumi-ink painting image or procedural canvas directly to the backdrop shader */
+  private bindInkBackdropSource(source: HTMLCanvasElement | HTMLImageElement): void {
+    this.currentInkBackdropTex?.dispose();
+    const inkTex = new THREE.Texture(source);
+    inkTex.colorSpace = THREE.SRGBColorSpace;
+    inkTex.minFilter = THREE.LinearFilter;
+    inkTex.magFilter = THREE.LinearFilter;
+    inkTex.needsUpdate = true;
+    this.currentInkBackdropTex = inkTex;
+
+    const srcW = source instanceof HTMLImageElement ? source.naturalWidth || source.width : source.width;
+    const srcH = source instanceof HTMLImageElement ? source.naturalHeight || source.height : source.height;
+    this.backdropMaterial.uniforms.uTexAspect.value = srcW / Math.max(1, srcH);
+    this.backdropMaterial.uniforms.uInkBackdropTex.value = inkTex;
+    this.backdropMaterial.uniformsNeedUpdate = true;
+  }
+
+  /**
+   * Ensures the full-bleed dark sumi-ink backdrop uses the bespoke ink painting
+   * or generates an ink-wash fallback from the level's hand-drawn illustration.
+   */
+  private bindFallbackInkBackdrop(source: HTMLCanvasElement | HTMLImageElement, cacheInkBackdrop: boolean): void {
+    const levelId = this.currentLevel.id;
+    const cachedBespokeInk = this.loadedInkBackdrops.get(levelId);
+    if (cachedBespokeInk) {
+      this.bindInkBackdropSource(cachedBespokeInk);
+      return;
+    }
+
+    let inkCanvas: HTMLCanvasElement;
+    if (cacheInkBackdrop && this.inkBackdropCache.has(levelId)) {
+      inkCanvas = this.inkBackdropCache.get(levelId)!;
+    } else {
+      inkCanvas = createInkWashBackdropCanvas(source, levelId, 1024, 640);
+      if (cacheInkBackdrop) {
+        this.inkBackdropCache.set(levelId, inkCanvas);
+      }
+    }
+    this.bindInkBackdropSource(inkCanvas);
   }
 
   private preloadAllLevelPhotos(): void {
     for (const lvl of LEVELS) {
-      if (this.loadedRealPhotos.has(lvl.id)) continue;
-      const url = getCustomRealPhotoUrl(lvl.id);
-      if (!url) continue;
-      const img = new Image();
-      if (/^https?:\/\//i.test(url)) {
-        img.crossOrigin = 'anonymous';
+      // Preload bespoke generated dark Chinese ink-wash backdrops
+      if (lvl.inkBackdropAsset && !this.loadedInkBackdrops.has(lvl.id)) {
+        const inkImg = new Image();
+        inkImg.onload = () => {
+          if (this.disposed) return;
+          this.loadedInkBackdrops.set(lvl.id, inkImg);
+          if (this.currentLevel.id === lvl.id) {
+            this.bindInkBackdropSource(inkImg);
+          }
+        };
+        inkImg.src = lvl.inkBackdropAsset;
       }
-      img.onload = () => {
-        if (this.disposed) return;
-        const cropped = createCroppedCoverCanvas(img, 1280, 800);
-        this.loadedRealPhotos.set(lvl.id, cropped);
-        this.artworkSources.set(lvl.id, cropped);
-        if (this.currentLevel.id === lvl.id) {
-          this.setRealPhotoTexture(cropped);
-          this.artworkVersion += 1;
-          this.emitHudSnapshot(true);
-        }
-      };
-      img.src = url;
+
+      // Preload bespoke AI-generated hand-drawn storybook illustrations
+      if (lvl.illustrationAsset && !this.loadedIllustrations.has(lvl.id)) {
+        const illusImg = new Image();
+        illusImg.onload = () => {
+          if (this.disposed) return;
+          const croppedIllus = createCroppedCoverCanvas(illusImg, 1280, 800);
+          this.loadedIllustrations.set(lvl.id, croppedIllus);
+          this.illustrationCanvases.set(lvl.id, croppedIllus);
+          this.artworkSources.set(lvl.id, croppedIllus);
+          if (this.currentLevel.id === lvl.id) {
+            this.setIllustrationTexture(croppedIllus);
+            this.bindFallbackInkBackdrop(croppedIllus, true);
+            this.artworkVersion += 1;
+            this.emitHudSnapshot(true);
+          }
+        };
+        illusImg.src = lvl.illustrationAsset;
+      }
     }
   }
 
   private loadLevelArtworkTexture(level: LevelConfig): void {
-    // If real photo is already preloaded/cached, bind it synchronously on frame 0
-    const cachedReal = this.loadedRealPhotos.get(level.id);
-    if (cachedReal) {
-      this.artworkSources.set(level.id, cachedReal);
-      this.setRealPhotoTexture(cachedReal);
+    // Load bespoke generated ink painting immediately if available and not yet cached
+    if (level.inkBackdropAsset) {
+      const cachedInk = this.loadedInkBackdrops.get(level.id);
+      if (cachedInk) {
+        this.bindInkBackdropSource(cachedInk);
+      } else {
+        const inkImg = new Image();
+        inkImg.onload = () => {
+          if (this.disposed) return;
+          this.loadedInkBackdrops.set(level.id, inkImg);
+          if (this.currentLevel.id === level.id) {
+            this.bindInkBackdropSource(inkImg);
+          }
+        };
+        inkImg.src = level.inkBackdropAsset;
+      }
+    }
+
+    // Bind cached bespoke AI illustration immediately if preloaded
+    const cachedIllus = this.loadedIllustrations.get(level.id);
+    if (cachedIllus) {
+      this.illustrationCanvases.set(level.id, cachedIllus);
+      this.artworkSources.set(level.id, cachedIllus);
+      this.setIllustrationTexture(cachedIllus);
+      if (!this.loadedInkBackdrops.has(level.id)) {
+        this.bindFallbackInkBackdrop(cachedIllus, true);
+      }
       this.artworkVersion += 1;
       return;
     }
 
-    // Immediate procedural placeholder while the bundled real photograph decodes (~5ms)
-    const procCanvas = createProceduralGuilinCanvas(level, 1280, 800);
-    this.artworkSources.set(level.id, procCanvas);
-    this.setRealPhotoTexture(procCanvas);
+    // Brief procedural placeholder while the bundled hand-drawn illustration decodes (~10ms)
+    const fallbackCanvas = createProceduralGuilinCanvas(level, 1280, 800);
+    this.artworkSources.set(level.id, fallbackCanvas);
+    this.setIllustrationTexture(fallbackCanvas);
+    if (!this.loadedInkBackdrops.has(level.id)) {
+      this.bindFallbackInkBackdrop(fallbackCanvas, false);
+    }
     this.artworkVersion += 1;
 
-    // Load authentic real-world Guilin photograph
-    const customUrl = getCustomRealPhotoUrl(level.id);
-    if (customUrl) {
-      const img = new Image();
-      if (/^https?:\/\//i.test(customUrl)) {
-        img.crossOrigin = 'anonymous';
-      }
-      img.onload = () => {
+    if (level.illustrationAsset) {
+      const illusImg = new Image();
+      illusImg.onload = () => {
         if (this.disposed) return;
-        const cropped = createCroppedCoverCanvas(img, 1280, 800);
-        this.loadedRealPhotos.set(level.id, cropped);
-        this.artworkSources.set(level.id, cropped);
+        const croppedIllus = createCroppedCoverCanvas(illusImg, 1280, 800);
+        this.loadedIllustrations.set(level.id, croppedIllus);
+        this.illustrationCanvases.set(level.id, croppedIllus);
+        this.artworkSources.set(level.id, croppedIllus);
         if (this.currentLevel.id === level.id) {
-          this.setRealPhotoTexture(cropped);
+          this.setIllustrationTexture(croppedIllus);
+          if (!this.loadedInkBackdrops.has(level.id)) {
+            this.bindFallbackInkBackdrop(croppedIllus, true);
+          }
           this.artworkVersion += 1;
           this.emitHudSnapshot(true);
         }
       };
-      img.src = customUrl;
+      illusImg.src = level.illustrationAsset;
     }
   }
 
-  /** Allows replacing the current level's scenery with a local/custom uploaded photo at runtime */
-  public setCustomPhotoForCurrentLevel(imageUrl: string): void {
-    const levelId = this.currentLevel.id;
-    const img = new Image();
-    if (/^https?:\/\//i.test(imageUrl)) {
-      img.crossOrigin = 'anonymous';
-    }
-    img.onload = () => {
-      if (this.disposed) return;
-      const cropped = createCroppedCoverCanvas(img, 1280, 800);
-      this.loadedRealPhotos.set(levelId, cropped);
-      this.artworkSources.set(levelId, cropped);
-      if (this.currentLevel.id === levelId) {
-        this.setRealPhotoTexture(cropped);
-        this.artworkVersion += 1;
-        this.emitHudSnapshot(true);
-      }
-    };
-    img.src = imageUrl;
+  private setIllustrationTexture(canvas: HTMLCanvasElement): void {
+    this.currentIllustrationTex?.dispose();
+    this.currentRealPhotoTex?.dispose();
+    const tex = new THREE.Texture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    tex.needsUpdate = true;
+    this.currentIllustrationTex = tex;
+    this.currentRealPhotoTex = null;
+    this.compositeMaterial.uniforms.uIllustrationTex.value = tex;
+    this.compositeMaterial.uniforms.uRealPhotoTex.value = tex;
+    this.compositeMaterial.uniforms.uArtStyleBlend.value = 1.0;
+    this.compositeMaterial.uniformsNeedUpdate = true;
   }
 
   public getCurrentArtworkSource(): HTMLCanvasElement | HTMLImageElement | null {
-    return this.artworkSources.get(this.currentLevel.id) ?? null;
+    return this.getCurrentIllustrationCanvas() ?? this.artworkSources.get(this.currentLevel.id) ?? null;
+  }
+
+  public getCurrentIllustrationCanvas(): HTMLCanvasElement | null {
+    const id = this.currentLevel.id;
+    const bespoke = this.loadedIllustrations.get(id);
+    if (bespoke) return bespoke;
+    const existing = this.illustrationCanvases.get(id);
+    if (existing) return existing;
+    return createProceduralGuilinCanvas(this.currentLevel, 1280, 800);
   }
 
   public getCurrentSilhouetteCanvas(): HTMLCanvasElement | null {
     return this.silhouetteCanvases.get(this.currentLevel.id) ?? null;
   }
 
-  /** Toggle the 3D Xuan-paper scroll view between restored silhouette and real Guilin photo in POSTCARD phase */
   public setScrollRevealMode(mode: ScrollRevealMode): void {
     this.scrollRevealMode = mode;
     this.emitHudSnapshot(true);
   }
 
-  /** Switch camera between wide museum tableau ('stage') and unobstructed frontal scroll inspection ('scroll') */
   public setViewMode(mode: CameraViewMode): void {
     this.viewMode = mode;
     this.targetCamZoom = 0;
@@ -1301,53 +1674,28 @@ export class ShadowPuzzleEngine {
     this.velX = 0;
     this.velY = 0;
     this.velZ = 0;
-    this.lightTiltY = 0;
+    this.lightTiltY = this.currentLevel.lightRule?.enabled ? this.currentLevel.lightRule.initialTiltY : 0;
     this.lastRollSliderDeg = 0;
     this.holdAlignedTime = 0;
     this.userMoved = false;
     this.hintNudgeActive = false;
     this.hintTimer = 0;
-    this.hintNotice = null;
-    this.hintNoticeTimer = 0;
-    this.keysDown.clear();
+    this.hintDimTarget = null;
+    this.hintGuidanceText = '';
     this.phase = 'PLAYING';
+    this.compositeMaterial.uniforms.uSolvedClean.value = 0;
+    this.compositeMaterial.uniforms.uHintGhost.value = 0;
+    this.backdropMaterial.uniforms.uReveal.value = 0;
+    this.tyndallMaterial.uniforms.uFade.value = 1.0;
+    this.rimUniforms.uRimColor.value.copy(this.moonRimColor);
+    this.rimUniforms.uRimStrength.value = 0.34;
+    this.keyLanternLight.color.copy(this.moonKeyColor);
+    this.frontSpecLight.color.setHex(0xa4bec6);
+    this.updateShadowCameraAndBeams();
     this.setFragmentsAppearance(1.0, 0.0, 0.0);
     this.emitHudSnapshot(true);
   }
 
-  private getEffectiveToleranceDeg(): number {
-    return this.currentLevel.toleranceDeg + (this.forgivingTolerance ? 1.5 : 0);
-  }
-
-  public setForgivingTolerance(enabled: boolean): void {
-    this.forgivingTolerance = enabled;
-    this.emitHudSnapshot(true);
-  }
-
-  public skipRevealToPostcard(): void {
-    if (this.phase !== 'REVEAL' && this.phase !== 'SNAPPING') return;
-    this.currentQuat.copy(IDENTITY_QUAT);
-    this.sculptureGroup.quaternion.copy(IDENTITY_QUAT);
-    if (this.currentLevel.controlMode === 'DUAL_LAYER') {
-      this.layer2Deg = 0;
-      this.applyLayer2Transform();
-    }
-    this.lockedShadowMaterial.uniforms.uOpacity.value = 0;
-    this.revealMaterial.uniforms.uProgress.value = 1.0;
-    this.revealMaterial.uniforms.uProximityGlow.value = 1.0;
-    this.phase = 'POSTCARD';
-    this.phaseTime = 0;
-    this.scrollRevealMode = 'photo';
-    this.postcardBlend = 1.0;
-    this.setFragmentsAppearance(0, 0.5, 1.0);
-    this.emitHudSnapshot(true);
-  }
-
-  /**
-   * Spoiler-free "灵犀" directional nudge:
-   * Never draws the complete target silhouette outline on the scroll. Instead, gently rotates
-   * the floating fragments partway toward the true alignment so players read the moving shadows.
-   */
   public triggerHint(): void {
     this.audio.unlock();
     if (this.phase === 'INTRO') {
@@ -1355,61 +1703,107 @@ export class ShadowPuzzleEngine {
     }
     if (this.phase !== 'PLAYING' || this.hintNudgeActive) return;
 
-    const quota = HINT_QUOTA[this.currentLevel.difficultyTier];
-    if (this.hintsUsed >= quota) {
-      this.hintNotice = '灵犀已尽 · 请自行寻影';
-      this.hintNoticeTimer = 2.2;
-      this.emitHudSnapshot(true);
-      return;
-    }
+    const hintRule = this.currentLevel.hintRule;
+    if (this.hintsUsed >= hintRule.hintLimit) return;
 
-    const { combinedErrDeg } = this.getEffectiveErrors();
-    const effectiveTol = this.getEffectiveToleranceDeg();
-    // Inside the fine-tuning zone the hint does nothing and costs nothing: the last stretch
-    // must always be the player's own.
-    if (combinedErrDeg <= effectiveTol + 1.2) {
-      this.hintNotice = '已近在咫尺 · 请自行微调（未扣次数）';
-      this.hintNoticeTimer = 2.4;
-      this.emitHudSnapshot(true);
-      return;
-    }
+    const { rawPeaksErr, rawLayer2Err, rawLightErr, maxActiveErrDeg } = this.getEffectiveErrors();
+    if (maxActiveErrDeg <= this.currentLevel.toleranceDeg + 0.3) return;
 
     this.hintsUsed += 1;
-    this.hintNotice = null;
-    this.hintNoticeTimer = 0;
     this.userMoved = true;
     this.velX = 0;
     this.velY = 0;
     this.velZ = 0;
 
-    // Move ~38% closer when far, or a gentle 18% nudge when already very close (never auto-solves)
-    const keepRatio = combinedErrDeg > 4.5 ? 0.62 : 0.82;
-
-    if (this.currentLevel.controlMode !== 'FULL_3DOF') {
-      const wrappedYaw = Math.atan2(Math.sin(this.yaw2D), Math.cos(this.yaw2D));
-      this.yaw2D = wrappedYaw;
-      this.hintStartYaw = wrappedYaw;
-      this.hintStartPitch = this.pitch2D;
-      // Only correct the dominant axis so the two axes stay readable and never collapse at once
-      if (Math.abs(wrappedYaw) >= Math.abs(this.pitch2D)) {
-        this.hintTargetYaw = wrappedYaw * keepRatio;
-        this.hintTargetPitch = this.pitch2D;
-      } else {
-        this.hintTargetYaw = wrappedYaw;
-        this.hintTargetPitch = this.pitch2D * keepRatio;
+    // 1. Identify which dimension currently contributes the largest error for 「剥离显影」
+    let dim: HintDimTarget = 'rot';
+    let maxErr = rawPeaksErr;
+    if (this.currentLevel.controlMode === 'DUAL_LAYER' && rawLayer2Err > maxErr) {
+      maxErr = rawLayer2Err;
+      dim = 'layer2';
+    }
+    if (this.currentLevel.lightRule?.enabled && rawLightErr > maxErr) {
+      maxErr = rawLightErr;
+      dim = 'light';
+    }
+    if (dim === 'rot' && this.currentLevel.controlMode === 'FULL_3DOF') {
+      this._euler.setFromQuaternion(this.currentQuat, 'YXZ');
+      const rollMag = Math.abs(THREE.MathUtils.radToDeg(this._euler.z));
+      const xyMag = Math.hypot(
+        THREE.MathUtils.radToDeg(this._euler.x),
+        THREE.MathUtils.radToDeg(this._euler.y)
+      );
+      if (rollMag > xyMag * 1.15 && rollMag > this.currentLevel.toleranceDeg) {
+        dim = 'roll';
       }
-    } else {
-      this.hintStartQuat.copy(this.currentQuat);
-      this.hintTargetQuat.copy(this.currentQuat).slerp(IDENTITY_QUAT, 1 - keepRatio);
     }
 
-    this.hintStartLayer2Deg = this.layer2Deg;
-    this.hintTargetLayer2Deg =
-      this.currentLevel.controlMode === 'DUAL_LAYER' ? this.layer2Deg * keepRatio : 0;
+    const willIcebreak = rawPeaksErr > hintRule.icebreakerThresholdDeg;
+    this.hintDimTarget = dim;
 
-    this.hintNudgeActive = true;
-    this.hintNudgeElapsed = 0;
-    this.hintTimer = this.hintNudgeDuration;
+    if (dim === 'light' && this.currentLevel.lightRule) {
+      this.hintGuidanceText =
+        this.lightTiltY < this.currentLevel.lightRule.targetTiltY
+          ? '灵犀指路 · 上调左侧「月灯仰角」( ] )'
+          : '灵犀指路 · 下调左侧「月灯仰角」( [ )';
+    } else if (dim === 'layer2') {
+      const targetL2 = this.currentLevel.dualLayerRule?.targetLayer2Deg ?? 0;
+      this.hintGuidanceText =
+        this.layer2Deg < targetL2
+          ? '灵犀指路 · 右旋「副影旋轴」( E )'
+          : '灵犀指路 · 左旋「副影旋轴」( Q )';
+    } else if (dim === 'roll') {
+      this._euler.setFromQuaternion(this.currentQuat, 'YXZ');
+      const rollDeg = THREE.MathUtils.radToDeg(this._euler.z);
+      this.hintGuidanceText =
+        rollDeg < 0
+          ? '灵犀指路 · 顺时针「面内滚转」( E )'
+          : '灵犀指路 · 逆时针「面内滚转」( Q )';
+    } else {
+      this.hintGuidanceText = willIcebreak
+        ? '灵犀破冰 · 显影金线并轻拨归向'
+        : '灵犀显影 · 循金线轮廓微调主影';
+    }
+
+    // 2. 「破冰拨向」: ONLY if primary error > 45°, max 12°, never below toleranceDeg + 2°
+    if (willIcebreak) {
+      const minAllowedErr = this.currentLevel.toleranceDeg + hintRule.floorMarginDeg;
+      const maxReducible = Math.max(0, rawPeaksErr - minAllowedErr);
+      const nudgeDeg = Math.min(hintRule.maxIcebreakerNudgeDeg, maxReducible);
+
+      if (nudgeDeg > 0.25) {
+        let frac = THREE.MathUtils.clamp(nudgeDeg / Math.max(rawPeaksErr, 1e-4), 0, 1);
+
+        if (this.currentLevel.controlMode !== 'FULL_3DOF') {
+          const wrappedYaw = Math.atan2(Math.sin(this.yaw2D), Math.cos(this.yaw2D));
+          this.yaw2D = wrappedYaw;
+          this.hintStartYaw = wrappedYaw;
+          this.hintStartPitch = this.pitch2D;
+
+          let candYaw = wrappedYaw * (1 - frac);
+          let candPitch = this.pitch2D * (1 - frac);
+          this._euler.set(candPitch, candYaw, 0, 'YXZ');
+          this._dqX.setFromEuler(this._euler);
+          const checkErr = angularDistanceDeg(this._dqX, IDENTITY_QUAT);
+          if (checkErr < minAllowedErr) {
+            frac = Math.max(0, frac * ((rawPeaksErr - minAllowedErr) / Math.max(rawPeaksErr - checkErr, 1e-4)));
+            candYaw = wrappedYaw * (1 - frac);
+            candPitch = this.pitch2D * (1 - frac);
+          }
+          this.hintTargetYaw = candYaw;
+          this.hintTargetPitch = candPitch;
+        } else {
+          this.hintStartQuat.copy(this.currentQuat);
+          this.hintTargetQuat.copy(this.currentQuat).slerp(IDENTITY_QUAT, frac);
+        }
+
+        this.hintNudgeActive = true;
+        this.hintNudgeElapsed = 0;
+      }
+    }
+
+    // 3. Start 2.0s 「剥离显影」 visual focus cue (ghost contour / dim highlight)
+    this.hintTimer = hintRule.revealDurationSec;
     this.audio.playHintChime();
     this.emitHudSnapshot(true);
   }
@@ -1423,7 +1817,18 @@ export class ShadowPuzzleEngine {
     return this.audio.isMuted();
   }
 
-  /** Slider handler for DUAL_LAYER levels (independent secondary shadow cloud alignment) */
+  public setLightTiltY(tiltY: number): void {
+    this.audio.unlock();
+    if (this.phase === 'INTRO') {
+      this.skipIntroToPlaying();
+    }
+    if (this.phase !== 'PLAYING' || !this.currentLevel.lightRule?.enabled) return;
+    this.userMoved = true;
+    this.lightTiltY = THREE.MathUtils.clamp(tiltY, -0.75, 0.75);
+    this.updateShadowCameraAndBeams();
+    this.emitHudSnapshot(true);
+  }
+
   public setLayer2AngleDeg(deg: number): void {
     this.audio.unlock();
     if (this.phase === 'INTRO') {
@@ -1432,7 +1837,6 @@ export class ShadowPuzzleEngine {
     if (this.phase !== 'PLAYING' || this.currentLevel.controlMode !== 'DUAL_LAYER') return;
     if (this.hintNudgeActive) {
       this.hintNudgeActive = false;
-      this.hintTimer = 0;
     }
     this.userMoved = true;
     this.layer2Deg = THREE.MathUtils.clamp(deg, -70, 70);
@@ -1440,7 +1844,6 @@ export class ShadowPuzzleEngine {
     this.emitHudSnapshot(true);
   }
 
-  /** Jump-free incremental Roll control for FULL_3DOF levels (jog dial & step buttons) */
   public rotateRollDeg(deltaDeg: number): void {
     this.audio.unlock();
     if (this.phase === 'INTRO') {
@@ -1449,7 +1852,6 @@ export class ShadowPuzzleEngine {
     if (this.phase !== 'PLAYING' || this.currentLevel.controlMode !== 'FULL_3DOF') return;
     if (this.hintNudgeActive) {
       this.hintNudgeActive = false;
-      this.hintTimer = 0;
     }
     this.userMoved = true;
     this._dqZ.setFromAxisAngle(AXIS_Z, THREE.MathUtils.degToRad(deltaDeg));
@@ -1458,7 +1860,6 @@ export class ShadowPuzzleEngine {
     this.emitHudSnapshot(true);
   }
 
-  /** Legacy slider handler for Roll fine-tuning */
   public setRollDeltaDeg(targetRollDeg: number): void {
     const delta = targetRollDeg - this.lastRollSliderDeg;
     this.lastRollSliderDeg = targetRollDeg;
@@ -1470,9 +1871,9 @@ export class ShadowPuzzleEngine {
     const rad = THREE.MathUtils.degToRad(this.layer2Deg);
     this.layer2Group.rotation.set(rad * 0.28, rad, rad * 0.14);
     this.layer2Group.position.set(
-      SCULPTURE_CENTER.x + Math.sin(rad) * 0.34,
-      SCULPTURE_CENTER.y + (1 - Math.cos(rad)) * 0.08,
-      SCULPTURE_CENTER.z
+      STAGE_CENTER.x + Math.sin(rad) * 0.48,
+      STAGE_CENTER.y + (1 - Math.cos(rad)) * 0.12,
+      STAGE_CENTER.z
     );
   }
 
@@ -1480,47 +1881,83 @@ export class ShadowPuzzleEngine {
     this.currentQuat.copy(this.initialQuat);
     this.sculptureGroup.quaternion.copy(this.initialQuat);
     this.layer2Deg = this.currentLevel.initialLayer2Deg ?? 0;
+    this.lightTiltY = this.currentLevel.lightRule?.enabled ? this.currentLevel.lightRule.initialTiltY : 0;
     this.applyLayer2Transform();
+    this.updateShadowCameraAndBeams();
     this.setFragmentsAppearance(1.0, 0.0, 0.0);
     this.phase = 'PLAYING';
     this.phaseTime = 0;
   }
 
   private setFragmentsAppearance(opacity: number, explodeOffset: number, proximityGlow: number): void {
-    const isRevealOrPostcard = this.phase === 'REVEAL' || this.phase === 'POSTCARD';
-    const isTransparent = opacity < 0.995;
+    const isSolvedFlow = this.phase === 'SNAPPING' || this.phase === 'REVEAL' || this.phase === 'POSTCARD';
 
     for (const rec of this.fragments) {
       const mesh = rec.mesh;
-      const mat = mesh.material as THREE.MeshStandardMaterial;
+      const mats: THREE.MeshStandardMaterial[] = [rec.frontMat, rec.backMat, rec.edgeMat];
 
-      if (mat.transparent !== isTransparent) {
-        mat.transparent = isTransparent;
-        mat.needsUpdate = true;
-      }
-      mat.opacity = opacity;
-      mat.depthWrite = !isTransparent;
-      mesh.castShadow = opacity > 0.35;
-      mesh.visible = opacity > 0.015;
-
-      // Preserve smooth magnetic settle animation on newly locked fragments while allowing reveal explode
-      if (!rec.locked || rec.lockAnimT >= 1 || explodeOffset > 0.001) {
-        mesh.position.copy(rec.basePos).addScaledVector(LIGHT_RAY_DIR, rec.depthSign * explodeOffset * 0.45);
+      // Once a locked piece finishes its quick snap-and-fuse animation, move it to LAYER_LOCKED_FUSED:
+      // hidden from main 3D camera (zero seams/bevel ridges!) while staying solid in the unified whole!
+      if (rec.locked && rec.lockAnimT >= 1 && !isSolvedFlow) {
+        mesh.layers.set(LAYER_LOCKED_FUSED);
+        mesh.visible = true;
+        mesh.position.copy(rec.basePos);
+        mesh.quaternion.copy(IDENTITY_QUAT);
+        continue;
       }
 
-      if (rec.locked && !isRevealOrPostcard) {
-        // Luminous antique-gold highlight on locked 3D stones
-        mat.emissive.copy(this.lockedEmissiveColor);
-        mat.color.copy(this.lockedTintColor);
-        mat.emissiveIntensity = 0.48 + rec.lockFlash * 0.72;
+      if (rec.locked && isSolvedFlow) {
+        // Already fused into the seamless unified silhouette during SNAPPING / REVEAL / POSTCARD!
+        mesh.layers.set(LAYER_LOCKED_FUSED);
+        mesh.visible = true;
+        mesh.position.copy(rec.basePos);
+        mesh.quaternion.copy(IDENTITY_QUAT);
+        continue;
+      }
+
+      const fuseFade =
+        rec.locked && !isSolvedFlow
+          ? 1.0 - THREE.MathUtils.smoothstep(rec.lockAnimT, 0.42, 1.0)
+          : 1.0;
+      const pieceOpacity = opacity * fuseFade;
+      const isTransparent = pieceOpacity < 0.995;
+
+      for (const m of mats) {
+        if (m.transparent !== isTransparent) {
+          m.transparent = isTransparent;
+          m.needsUpdate = true;
+        }
+        m.opacity = pieceOpacity;
+        m.depthWrite = !isTransparent;
+      }
+      mesh.visible = rec.locked ? true : pieceOpacity > 0.015;
+
+      if (!rec.locked || explodeOffset > 0.001) {
+        mesh.position
+          .copy(rec.basePos)
+          .addScaledVector(this._explodeDir, rec.depthSign * explodeOffset * 0.55);
+      }
+
+      if (rec.locked && !isSolvedFlow) {
+        // Keep locking pieces refined translucent moonlit jade-white (NO muddy yellow/brown bronze!)
+        for (const m of mats) {
+          if (m.map !== this.bronzeMaterial.map) {
+            m.map = this.bronzeMaterial.map;
+            m.bumpMap = this.bronzeMaterial.bumpMap;
+            m.roughnessMap = this.bronzeMaterial.roughnessMap;
+            m.needsUpdate = true;
+          }
+          m.color.copy(this.lockedTintColor);
+          m.emissive.copy(this.lockedEmissiveColor);
+          m.roughness = 0.42;
+          m.metalness = 0.15;
+          m.emissiveIntensity = 0.22 + rec.lockFlash * 0.25;
+        }
         if (rec.edgeLines) {
-          rec.edgeLines.visible = opacity > 0.25;
+          rec.edgeLines.visible = false;
         }
       } else {
-        // Standard unlocked stone/bronze material with subtle proximity edge glow
-        mat.emissive.copy(rec.baseEmissiveColor);
-        mat.color.copy(this.unlockedTintColor);
-        mat.emissiveIntensity = 0.05 + proximityGlow * 0.28;
+        this.restoreUnlockedFaceMaterials(rec, proximityGlow);
         if (rec.edgeLines) {
           rec.edgeLines.visible = false;
         }
@@ -1541,32 +1978,59 @@ export class ShadowPuzzleEngine {
     dom.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onWindowBlur);
     window.addEventListener('resize', this.onResize);
   }
+
+  private onWindowBlur = (): void => {
+    this.keysDown.clear();
+    this.activePointers.clear();
+    this.isDragging = false;
+    this.isSecondaryDrag = false;
+    this.isLightDrag = false;
+    this.shiftKeyHeld = false;
+    this.altKeyHeld = false;
+  };
 
   private onContextMenu = (e: MouseEvent): void => {
     e.preventDefault();
   };
 
+  private hasShiftModifier(e: PointerEvent): boolean {
+    const mod = typeof e.getModifierState === 'function' && e.getModifierState('Shift');
+    return Boolean(e.shiftKey || mod || this.shiftKeyHeld);
+  }
+
+  private hasAltModifier(e: PointerEvent): boolean {
+    const mod = typeof e.getModifierState === 'function' && e.getModifierState('Alt');
+    return Boolean(e.altKey || mod || this.altKeyHeld);
+  }
+
   private onPointerDown = (e: PointerEvent): void => {
     this.audio.unlock();
-    if (this.phase === 'REVEAL' && this.phaseTime >= 0.25) {
-      this.skipRevealToPostcard();
-      return;
-    }
     if (this.phase === 'SNAPPING' || this.phase === 'REVEAL' || this.phase === 'POSTCARD') return;
     if (this.phase === 'INTRO') {
       this.skipIntroToPlaying();
     }
 
+    if (e.pointerType === 'mouse') {
+      this.activePointers.clear();
+    }
     this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try {
+      this.renderer.domElement.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer events without active OS pointer ID
+    }
 
     if (this.activePointers.size === 1) {
       this.isDragging = true;
-      this.isSecondaryDrag = e.button === 2 || e.shiftKey;
+      const alt = this.hasAltModifier(e);
+      const shift = this.hasShiftModifier(e);
+      this.isLightDrag = Boolean(alt && this.currentLevel.lightRule?.enabled);
+      this.isSecondaryDrag = !this.isLightDrag && (e.button === 2 || shift);
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
-      this.emitHudSnapshot(true);
     } else if (this.activePointers.size === 2) {
       const pts = Array.from(this.activePointers.values());
       this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
@@ -1582,7 +2046,6 @@ export class ShadowPuzzleEngine {
     if (this.phase !== 'PLAYING') return;
 
     if (this.activePointers.size === 2) {
-      // Mobile Two-Finger Gestures: Pinch to Zoom + Vertical/Twist for Layer 2 or Roll!
       const pts = Array.from(this.activePointers.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       const angle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
@@ -1594,7 +2057,7 @@ export class ShadowPuzzleEngine {
       if (dAngle > Math.PI) dAngle -= Math.PI * 2;
       if (dAngle < -Math.PI) dAngle += Math.PI * 2;
 
-      this.targetCamZoom = THREE.MathUtils.clamp(this.targetCamZoom - dDist * 0.012, -1.6, 2.1);
+      this.targetCamZoom = THREE.MathUtils.clamp(this.targetCamZoom - dDist * 0.012, -1.6, 1.8);
 
       if (this.currentLevel.controlMode === 'DUAL_LAYER') {
         this.userMoved = true;
@@ -1620,26 +2083,47 @@ export class ShadowPuzzleEngine {
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
 
-    const secondary = this.isSecondaryDrag || e.shiftKey;
+    const alt = this.hasAltModifier(e);
+    const shift = this.hasShiftModifier(e);
+
+    // Alt + Drag (universal across all control modes) tilts moon lantern elevation without conflicting with right-click
+    if (this.isLightDrag || (alt && this.currentLevel.lightRule?.enabled)) {
+      this.userMoved = true;
+      this.velX = 0;
+      this.velY = 0;
+      this.lightTiltY = THREE.MathUtils.clamp(this.lightTiltY - dy * 0.0055, -0.75, 0.75);
+      this.updateShadowCameraAndBeams();
+      this.emitHudSnapshot(true);
+      return;
+    }
+
+    const secondary = this.isSecondaryDrag || shift;
     if (secondary) {
+      this.velX = 0;
+      this.velY = 0;
       if (this.currentLevel.controlMode === 'DUAL_LAYER') {
         this.userMoved = true;
         this.layer2Deg = THREE.MathUtils.clamp(this.layer2Deg + (dx - dy) * 0.28, -70, 70);
         this.applyLayer2Transform();
+        this.emitHudSnapshot(true);
       } else if (this.currentLevel.controlMode === 'FULL_3DOF') {
         this.userMoved = true;
         this.velZ = -dx * 0.0055;
         this._dqZ.setFromAxisAngle(AXIS_Z, this.velZ);
         this.currentQuat.premultiply(this._dqZ).normalize();
         this.sculptureGroup.quaternion.copy(this.currentQuat);
+      } else if (this.currentLevel.lightRule?.enabled) {
+        this.userMoved = true;
+        this.lightTiltY = THREE.MathUtils.clamp(this.lightTiltY - dy * 0.0055, -0.75, 0.75);
+        this.updateShadowCameraAndBeams();
+        this.emitHudSnapshot(true);
       } else {
-        // Level 1 secondary drag: gentle light elevation inspection
-        this.lightTiltY = THREE.MathUtils.clamp(this.lightTiltY - dy * 0.008, -0.65, 0.65);
+        this.lightTiltY = THREE.MathUtils.clamp(this.lightTiltY - dy * 0.006, -0.6, 0.6);
+        this.updateShadowCameraAndBeams();
       }
       return;
     }
 
-    // Primary rotation with subtle precision slowdown when Δθ < 6° (no auto pull-in)
     const errDeg = angularDistanceDeg(this.currentQuat, IDENTITY_QUAT);
     const precisionFactor = errDeg < 6.0 ? 0.52 : 1.0;
     const sens = 0.0062 * precisionFactor;
@@ -1653,11 +2137,17 @@ export class ShadowPuzzleEngine {
 
   private onPointerUp = (e: PointerEvent): void => {
     this.activePointers.delete(e.pointerId);
+    try {
+      if (this.renderer.domElement.hasPointerCapture?.(e.pointerId)) {
+        this.renderer.domElement.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore synthetic pointer events
+    }
     if (this.activePointers.size === 0) {
-      const wasDragging = this.isDragging;
       this.isDragging = false;
       this.isSecondaryDrag = false;
-      if (wasDragging) this.emitHudSnapshot(true);
+      this.isLightDrag = false;
     } else if (this.activePointers.size === 1) {
       const remaining = Array.from(this.activePointers.values())[0];
       this.lastPointerX = remaining.x;
@@ -1668,13 +2158,19 @@ export class ShadowPuzzleEngine {
   private onWheel = (e: WheelEvent): void => {
     e.preventDefault();
     if (this.phase === 'REVEAL' || this.phase === 'POSTCARD') return;
-    this.targetCamZoom = THREE.MathUtils.clamp(this.targetCamZoom + e.deltaY * 0.0025, -1.6, 2.2);
+    this.targetCamZoom = THREE.MathUtils.clamp(this.targetCamZoom + e.deltaY * 0.0022, -1.6, 1.8);
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    this.shiftHeld = e.shiftKey;
     const code = e.code;
+    if (e.key === 'Shift' || code === 'ShiftLeft' || code === 'ShiftRight' || e.shiftKey) {
+      this.shiftKeyHeld = true;
+    }
+    if (e.key === 'Alt' || code === 'AltLeft' || code === 'AltRight' || e.altKey) {
+      this.altKeyHeld = true;
+    }
+
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 
     if (code === 'KeyR') {
       this.resetCurrentLevel();
@@ -1686,53 +2182,45 @@ export class ShadowPuzzleEngine {
     }
     if (code === 'Space') {
       e.preventDefault();
-      if (this.phase === 'REVEAL' && this.phaseTime >= 0.25) {
-        this.skipRevealToPostcard();
-        return;
-      }
       this.triggerHint();
       return;
     }
 
     if (
-      ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'].includes(
-        code
-      )
+      [
+        'ArrowLeft',
+        'ArrowRight',
+        'ArrowUp',
+        'ArrowDown',
+        'KeyW',
+        'KeyA',
+        'KeyS',
+        'KeyD',
+        'KeyQ',
+        'KeyE',
+        'BracketLeft',
+        'BracketRight',
+      ].includes(code)
     ) {
       e.preventDefault();
       this.audio.unlock();
       if (this.phase === 'INTRO') this.skipIntroToPlaying();
-      if (this.phase !== 'PLAYING') return;
-
-      // Immediate crisp single-tap precision step (0.45° normal, 1.5° with Shift)
-      if (!this.keysDown.has(code)) {
-        this.keysDown.set(code, performance.now());
-        const stepRad = THREE.MathUtils.degToRad(e.shiftKey ? 1.5 : 0.45);
-        const stepAuxDeg = e.shiftKey ? 3.0 : 1.0;
-        if (code === 'ArrowLeft' || code === 'KeyA') this.applyPrimaryRotationDelta(-stepRad, 0);
-        else if (code === 'ArrowRight' || code === 'KeyD') this.applyPrimaryRotationDelta(stepRad, 0);
-        else if (code === 'ArrowUp' || code === 'KeyW') this.applyPrimaryRotationDelta(0, -stepRad);
-        else if (code === 'ArrowDown' || code === 'KeyS') this.applyPrimaryRotationDelta(0, stepRad);
-        else if (code === 'KeyQ' || code === 'KeyE') {
-          const dir = code === 'KeyQ' ? -1 : 1;
-          this.userMoved = true;
-          if (this.currentLevel.controlMode === 'DUAL_LAYER') {
-            this.layer2Deg = THREE.MathUtils.clamp(this.layer2Deg + dir * stepAuxDeg, -70, 70);
-            this.applyLayer2Transform();
-          } else if (this.currentLevel.controlMode === 'FULL_3DOF') {
-            this._dqZ.setFromAxisAngle(AXIS_Z, dir * THREE.MathUtils.degToRad(stepAuxDeg));
-            this.currentQuat.premultiply(this._dqZ).normalize();
-            this.sculptureGroup.quaternion.copy(this.currentQuat);
-          }
-        }
-        this.emitHudSnapshot(true);
-      }
+      this.keysDown.add(code);
     }
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {
-    this.shiftHeld = e.shiftKey;
     this.keysDown.delete(e.code);
+    if (e.key === 'Shift' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      this.shiftKeyHeld = false;
+    } else {
+      this.shiftKeyHeld = Boolean(e.shiftKey);
+    }
+    if (e.key === 'Alt' || e.code === 'AltLeft' || e.code === 'AltRight') {
+      this.altKeyHeld = false;
+    } else {
+      this.altKeyHeld = Boolean(e.altKey);
+    }
   };
 
   private onResize = (): void => {
@@ -1741,9 +2229,15 @@ export class ShadowPuzzleEngine {
     const h = Math.max(1, this.container.clientHeight || window.innerHeight);
     const aspect = w / h;
     this.camera.aspect = aspect;
-    this.camera.updateProjectionMatrix();
-    this.updateCameraForAspect(aspect);
+    this.updateFovTargetsForAspect(aspect);
+    this.applyCameraFraming();
     this.renderer.setSize(w, h);
+    if (this.backdropMaterial) {
+      this.backdropMaterial.uniforms.uViewportAspect.value = aspect;
+    }
+    if (this.sparksMaterial) {
+      this.sparksMaterial.uniforms.uPixelRatio.value = this.renderer.getPixelRatio();
+    }
   };
 
   private handleContextLost = (e: Event): void => {
@@ -1758,22 +2252,18 @@ export class ShadowPuzzleEngine {
   };
 
   private applyPrimaryRotationDelta(deltaYaw: number, deltaPitch: number): void {
-    // Manual player input immediately takes over from any gentle hint nudge
     if (Math.abs(deltaYaw) > 0.002 || Math.abs(deltaPitch) > 0.002) {
       this.userMoved = true;
     }
     if (this.hintNudgeActive) {
       this.hintNudgeActive = false;
-      this.hintTimer = 0;
     }
     if (this.currentLevel.controlMode !== 'FULL_3DOF') {
-      // SINGLE_2DOF & DUAL_LAYER: Clean 2DOF Yaw + Pitch (locks Roll so players never suffer accidental holonomy drift)
       this.yaw2D += deltaYaw;
       this.pitch2D = THREE.MathUtils.clamp(this.pitch2D + deltaPitch, -1.42, 1.42);
       this._euler.set(this.pitch2D, this.yaw2D, 0, 'YXZ');
       this.currentQuat.setFromEuler(this._euler);
     } else {
-      // FULL_3DOF Master levels: Full spherical camera-space trackball quaternion rotation
       this._dqY.setFromAxisAngle(AXIS_Y, deltaYaw);
       this._dqX.setFromAxisAngle(AXIS_X, deltaPitch);
       this.currentQuat.premultiply(this._dqY);
@@ -1829,24 +2319,27 @@ export class ShadowPuzzleEngine {
 
     this._prevQuat.copy(this.currentQuat);
 
-    // Update ambient uniforms
-    this.waterMaterial.uniforms.uTime.value = this.totalTime;
-    this.revealMaterial.uniforms.uTime.value = this.totalTime;
-    this.lockedShadowMaterial.uniforms.uTime.value = this.totalTime;
+    // Update ambient shader clocks
+    this.backdropMaterial.uniforms.uTime.value = this.totalTime;
+    this.compositeMaterial.uniforms.uTime.value = this.totalTime;
+    this.tyndallMaterial.uniforms.uTime.value = this.totalTime;
+    this.sparksMaterial.uniforms.uTime.value = this.totalTime;
 
-    // Advance magnetic lock-in settle & golden flash decay on locked fragments
+    // Advance magnetic lock-in settle & golden flash decay on locked jigsaw pieces
     if (this.lockedShadowFlash > 0) {
       this.lockedShadowFlash = Math.max(0, this.lockedShadowFlash - dt / 0.65);
-      this.lockedShadowMaterial.uniforms.uFlash.value = this.lockedShadowFlash;
+      this.compositeMaterial.uniforms.uLockFlash.value = this.lockedShadowFlash;
     }
     for (const rec of this.fragments) {
       if (!rec.locked) continue;
       if (rec.lockAnimT < 1) {
-        rec.lockAnimT = Math.min(1, rec.lockAnimT + dt / 0.18);
-        const eased = easeOutCubic(rec.lockAnimT);
+        rec.lockAnimT = Math.min(1, rec.lockAnimT + dt / 0.32);
+        // Glide cleanly into exact position in the first half, then dissolve seamlessly into the fused whole
+        const glideT = Math.min(1, rec.lockAnimT / 0.52);
+        const eased = easeOutCubic(glideT);
         rec.mesh.position.lerpVectors(rec.lockStartPos, rec.basePos, eased);
         rec.mesh.quaternion.copy(rec.lockStartQuat).slerp(IDENTITY_QUAT, eased);
-        if (rec.lockAnimT >= 1) {
+        if (glideT >= 1) {
           rec.mesh.position.copy(rec.basePos);
           rec.mesh.quaternion.copy(IDENTITY_QUAT);
         }
@@ -1856,16 +2349,7 @@ export class ShadowPuzzleEngine {
       }
     }
 
-    // Gentle light-beam dust drift
-    if (this.dustPoints) {
-      this.dustPoints.rotation.y = Math.sin(this.totalTime * 0.08) * 0.06;
-      this.dustPoints.position.y = Math.sin(this.totalTime * 0.25) * 0.12;
-    }
-
-    // Never show any silhouette hint outline on the Xuan paper
-    this.revealMaterial.uniforms.uHintAlpha.value = 0;
-
-    // Gentle directional hint nudge animation (pure physical fragment rotation, zero outline spoiler)
+    // Gentle icebreaker directional nudge animation (only when primary err > 45°, max 12°)
     if (this.hintNudgeActive && this.phase === 'PLAYING') {
       this.hintNudgeElapsed += dt;
       const t = Math.min(1, this.hintNudgeElapsed / this.hintNudgeDuration);
@@ -1878,54 +2362,52 @@ export class ShadowPuzzleEngine {
       } else {
         this.currentQuat.copy(this.hintStartQuat).slerp(this.hintTargetQuat, eased);
       }
-      if (this.currentLevel.controlMode === 'DUAL_LAYER') {
-        this.layer2Deg = THREE.MathUtils.lerp(this.hintStartLayer2Deg, this.hintTargetLayer2Deg, eased);
-        this.applyLayer2Transform();
-      }
       this.sculptureGroup.quaternion.copy(this.currentQuat);
-      this.hintTimer = Math.max(0, this.hintNudgeDuration - this.hintNudgeElapsed);
       if (t >= 1) {
         this.hintNudgeActive = false;
-        this.hintTimer = 0;
         this.emitHudSnapshot(true);
       }
-    } else if (this.hintTimer > 0) {
+    }
+
+    // 2.0s 「剥离显影」 visual contour/UI cue timer
+    if (this.hintTimer > 0 && this.phase === 'PLAYING') {
       this.hintTimer = Math.max(0, this.hintTimer - dt);
-    }
-
-    if (this.hintNoticeTimer > 0) {
-      this.hintNoticeTimer = Math.max(0, this.hintNoticeTimer - dt);
-      if (this.hintNoticeTimer === 0 && this.hintNotice) {
-        this.hintNotice = null;
+      const revealDur = Math.max(0.5, this.currentLevel.hintRule.revealDurationSec);
+      const elapsed = revealDur - this.hintTimer;
+      const fadeIn = THREE.MathUtils.smoothstep(elapsed, 0, 0.25);
+      const fadeOut = THREE.MathUtils.smoothstep(this.hintTimer, 0, 0.45);
+      const showGhost = this.hintDimTarget === 'rot' || this.hintDimTarget === 'roll';
+      this.compositeMaterial.uniforms.uHintGhost.value = showGhost ? fadeIn * fadeOut : 0;
+      if (this.hintTimer <= 0) {
+        this.hintDimTarget = null;
+        this.hintGuidanceText = '';
+        this.compositeMaterial.uniforms.uHintGhost.value = 0;
         this.emitHudSnapshot(true);
       }
+    } else {
+      this.compositeMaterial.uniforms.uHintGhost.value = 0;
     }
 
-    // Return gentle secondary light tilt smoothly toward optical axis when released
-    if (!this.isSecondaryDrag && Math.abs(this.lightTiltY) > 0.001) {
+    // Only auto-damp lightTiltY back to 0 when the level does NOT use lightTiltY as a gameplay mechanic
+    if (!this.currentLevel.lightRule?.enabled && !this.isSecondaryDrag && Math.abs(this.lightTiltY) > 0.001) {
       this.lightTiltY = THREE.MathUtils.damp(this.lightTiltY, 0, 5.5, dt);
     }
-    this.keyLight.position.set(LIGHT_POS.x, LIGHT_POS.y + this.lightTiltY * 0.5, LIGHT_POS.z);
+    this.updateShadowCameraAndBeams();
 
     let proximity = 0;
     let angularSpeed = 0;
-
-    // Active play camera target based on Stage Tableau vs Frontal Scroll mode
-    const activePlayPos = this.viewMode === 'scroll' ? this.camScrollPos : this.camStagePos;
-    const activePlayTarget = this.viewMode === 'scroll' ? this.camScrollTarget : this.camStageTarget;
+    let shouldRenderShadowPass = true;
+    let targetFov = this.viewMode === 'scroll' ? this.focusFovDeg : this.stageFovDeg;
+    let targetViewOffsetY = this.viewMode === 'scroll' ? 0.06 : 0.095;
 
     // =========================================================================
     // STATE MACHINE UPDATE
     // =========================================================================
     if (this.phase === 'INTRO') {
       this.phaseTime += dt;
-      // 0.0s - 0.65s: Scrambled fragments gently materialize & settle into place (zero silhouette spoiler!)
       const t = Math.min(1, this.phaseTime / 0.65);
       const eased = easeOutCubic(t);
       this.setFragmentsAppearance(0.05 + eased * 0.95, (1 - eased) * 0.28, 0.0);
-
-      this.currentCamPos.lerp(activePlayPos, 1 - Math.exp(-5.0 * dt));
-      this.currentCamTarget.lerp(activePlayTarget, 1 - Math.exp(-5.0 * dt));
 
       if (t >= 1) {
         this.setFragmentsAppearance(1.0, 0.0, 0.0);
@@ -1934,34 +2416,25 @@ export class ShadowPuzzleEngine {
         this.emitHudSnapshot(true);
       }
     } else if (this.phase === 'PLAYING') {
-      // Only tick the level timer once the player actually starts interacting
-      if (this.userMoved) {
-        this.elapsedSeconds += dt;
-      }
+      this.elapsedSeconds += dt;
 
-      // 1. Keyboard precision hold-glide (single tap steps in onKeyDown; hold > 240ms glides smoothly)
-      const holdThresholdMs = 240;
-      const keyDegPerSec = this.shiftHeld ? 26 : 10;
-      const keyRotSpeed = THREE.MathUtils.degToRad(keyDegPerSec) * dt;
-      const isHeld = (code: string) => {
-        const downAt = this.keysDown.get(code);
-        return downAt !== undefined && now - downAt >= holdThresholdMs;
-      };
+      // 1. Keyboard fine-tuning
+      const keyRotSpeed = 0.72 * dt;
       let ky = 0;
       let kx = 0;
-      if (isHeld('ArrowLeft') || isHeld('KeyA')) ky -= keyRotSpeed;
-      if (isHeld('ArrowRight') || isHeld('KeyD')) ky += keyRotSpeed;
-      if (isHeld('ArrowUp') || isHeld('KeyW')) kx -= keyRotSpeed;
-      if (isHeld('ArrowDown') || isHeld('KeyS')) kx += keyRotSpeed;
+      if (this.keysDown.has('ArrowLeft') || this.keysDown.has('KeyA')) ky -= keyRotSpeed;
+      if (this.keysDown.has('ArrowRight') || this.keysDown.has('KeyD')) ky += keyRotSpeed;
+      if (this.keysDown.has('ArrowUp') || this.keysDown.has('KeyW')) kx -= keyRotSpeed;
+      if (this.keysDown.has('ArrowDown') || this.keysDown.has('KeyS')) kx += keyRotSpeed;
       if (ky !== 0 || kx !== 0) {
         this.applyPrimaryRotationDelta(ky, kx);
       }
 
-      if (isHeld('KeyQ') || isHeld('KeyE')) {
-        const dir = isHeld('KeyQ') ? -1 : 1;
+      if (this.keysDown.has('KeyQ') || this.keysDown.has('KeyE')) {
+        const dir = this.keysDown.has('KeyQ') ? -1 : 1;
         this.userMoved = true;
         if (this.currentLevel.controlMode === 'DUAL_LAYER') {
-          this.layer2Deg = THREE.MathUtils.clamp(this.layer2Deg + dir * (this.shiftHeld ? 30 : 14) * dt, -70, 70);
+          this.layer2Deg = THREE.MathUtils.clamp(this.layer2Deg + dir * 32 * dt, -70, 70);
           this.applyLayer2Transform();
         } else if (this.currentLevel.controlMode === 'FULL_3DOF') {
           this._dqZ.setFromAxisAngle(AXIS_Z, dir * keyRotSpeed);
@@ -1970,7 +2443,17 @@ export class ShadowPuzzleEngine {
         }
       }
 
-      // 2. Momentum inertia damping after pointer release
+      if (
+        this.currentLevel.lightRule?.enabled &&
+        (this.keysDown.has('BracketLeft') || this.keysDown.has('BracketRight'))
+      ) {
+        const dir = this.keysDown.has('BracketLeft') ? -1 : 1;
+        this.userMoved = true;
+        this.lightTiltY = THREE.MathUtils.clamp(this.lightTiltY + dir * 0.65 * dt, -0.75, 0.75);
+        this.updateShadowCameraAndBeams();
+      }
+
+      // 2. Smooth momentum inertia damping
       if (!this.isDragging) {
         const decay = Math.exp(-7.5 * dt);
         this.velX *= decay;
@@ -1987,66 +2470,76 @@ export class ShadowPuzzleEngine {
         }
       }
 
-      // 3. Evaluate individual fragment projected-shadow locks (locks 3D shard + cast shadow + highlight)
-      const rawPeaksErr = angularDistanceDeg(this.currentQuat, IDENTITY_QUAT);
-      const rawLayer2Err = this.currentLevel.controlMode === 'DUAL_LAYER' ? Math.abs(this.layer2Deg) : 0;
-      this.evaluateFragmentLocks(rawPeaksErr, rawLayer2Err);
+      // 3. Evaluate per-fragment interlocking locks + active errors
+      const preErrors = this.getEffectiveErrors();
+      this.evaluateFragmentLocks(preErrors.peaksErrDeg, preErrors.layer2ErrDeg, preErrors.lightErrDeg);
 
-      // 4. Effective error & progressive feedback (respecting already-locked layers)
-      const { combinedErrDeg } = this.getEffectiveErrors();
+      // 4. Weighted multi-dimensional resonance feedback
+      const { maxActiveErrDeg, weightedProximity } = this.getEffectiveErrors();
       const allLocked = this.fragments.length > 0 && this.lockedCount >= this.fragments.length;
-      proximity = allLocked ? 1 : THREE.MathUtils.clamp(1 - combinedErrDeg / PROXIMITY_FULL_ERR_DEG, 0, 1);
+      proximity = allLocked ? 1 : weightedProximity;
+      const final10Gold = allLocked ? 1 : THREE.MathUtils.clamp(1 - maxActiveErrDeg / 10.0, 0, 1);
+      const smoothGold = final10Gold * final10Gold * (3 - 2 * final10Gold);
 
-      this.revealMaterial.uniforms.uProximityGlow.value = THREE.MathUtils.damp(
-        this.revealMaterial.uniforms.uProximityGlow.value,
-        Math.pow(proximity, 1.35),
-        6.0,
+      this.backdropMaterial.uniforms.uProximity.value = THREE.MathUtils.damp(
+        this.backdropMaterial.uniforms.uProximity.value,
+        smoothGold,
+        5.5,
         dt
       );
-      this.waterMaterial.uniforms.uProximity.value = THREE.MathUtils.damp(
-        this.waterMaterial.uniforms.uProximity.value,
-        proximity,
+      this.backdropMaterial.uniforms.uReveal.value = THREE.MathUtils.damp(
+        this.backdropMaterial.uniforms.uReveal.value,
+        0.0,
         5.0,
         dt
       );
-      this.lockedShadowMaterial.uniforms.uOpacity.value = THREE.MathUtils.damp(
-        this.lockedShadowMaterial.uniforms.uOpacity.value,
-        this.lockedCount > 0 ? 1.0 : 0.0,
-        8.0,
+      this.tyndallMaterial.uniforms.uProximity.value = this.backdropMaterial.uniforms.uProximity.value;
+      this.tyndallMaterial.uniforms.uFade.value = THREE.MathUtils.damp(
+        this.tyndallMaterial.uniforms.uFade.value,
+        1.0,
+        4.0,
         dt
       );
-      this.setFragmentsAppearance(1.0, 0.0, proximity);
+      this.compositeMaterial.uniforms.uProximity.value = THREE.MathUtils.damp(
+        this.compositeMaterial.uniforms.uProximity.value,
+        Math.pow(proximity, 1.15),
+        6.0,
+        dt
+      );
 
-      // Compute angular speed for wood/stone audio friction + water ripple excitation
+      // Subtle warm morning gold (#E6B86A) glows along shard edges ONLY when within 10° of alignment!
+      const goldBlend = this.backdropMaterial.uniforms.uProximity.value;
+      this.rimUniforms.uRimColor.value.copy(this.moonRimColor).lerp(this.goldRimColor, goldBlend);
+      this.rimUniforms.uRimStrength.value = 0.34 + goldBlend * 0.62;
+      this.keyLanternLight.color.copy(this.moonKeyColor).lerp(this.goldKeyColor, goldBlend * 0.65);
+
+      // Keep peripheral particles whisper-subtle at all times
+      this.sparksMaterial.uniforms.uIntensity.value = 0.24 + goldBlend * 0.18;
+      this.setFragmentsAppearance(1.0, 0.0, goldBlend);
+
       const frameDeltaRad = 2 * Math.acos(Math.min(1, Math.abs(this._prevQuat.dot(this.currentQuat))));
       angularSpeed = frameDeltaRad / Math.max(dt, 0.008);
-      this.waterMaterial.uniforms.uExcite.value = THREE.MathUtils.damp(
-        this.waterMaterial.uniforms.uExcite.value,
-        Math.min(1.0, angularSpeed * 0.55),
-        4.5,
-        dt
-      );
       this.audio.updatePlaying(angularSpeed, proximity);
 
-      // 5. Alignment Snap Trigger
-      // Angle tolerance is the primary gate. "All fragments locked" only counts as a shortcut
-      // while the sculpture is already within 2× tolerance, so a coarse 10° pose can never win.
-      const effectiveTol = this.getEffectiveToleranceDeg();
-      const withinTolerance = combinedErrDeg <= effectiveTol;
-      const lockedNearTolerance = allLocked && combinedErrDeg <= effectiveTol * 2;
-      if (withinTolerance || lockedNearTolerance) {
+      // 5. Alignment Snap Trigger (统一判定：全碎片锁定 且 所有启用维度均 <= toleranceDeg)
+      if ((this.fragments.length === 0 || allLocked) && maxActiveErrDeg <= this.currentLevel.toleranceDeg) {
         this.holdAlignedTime += dt;
-        const settled = !this.isDragging || this.holdAlignedTime >= 0.35;
-        if (withinTolerance ? settled : this.holdAlignedTime >= 0.35) {
+        if (this.fragments.length === 0 || allLocked || !this.isDragging || this.holdAlignedTime >= 0.35) {
           this.phase = 'SNAPPING';
           this.phaseTime = 0;
           this.snapStartQuat.copy(this.currentQuat);
           this.snapStartLayer2Deg = this.layer2Deg;
+          this.snapStartLightTiltY = this.lightTiltY;
           this.velX = 0;
           this.velY = 0;
           this.velZ = 0;
           this.isDragging = false;
+          this.isLightDrag = false;
           this.hintTimer = 0;
+          this.hintNudgeActive = false;
+          this.hintDimTarget = null;
+          this.hintGuidanceText = '';
+          this.compositeMaterial.uniforms.uHintGhost.value = 0;
           this.stars = this.computeStars();
           this.audio.playRevealChord();
           this.emitHudSnapshot(true);
@@ -2055,90 +2548,121 @@ export class ShadowPuzzleEngine {
         this.holdAlignedTime = 0;
       }
 
-      // Smooth Play Camera with zoom and stage/scroll preset transition
       this.camZoom = THREE.MathUtils.damp(this.camZoom, this.targetCamZoom, 7.0, dt);
-      this._tmpVec.copy(activePlayPos);
-      this._tmpVec.z += this.camZoom;
-      this.currentCamPos.lerp(this._tmpVec, 1 - Math.exp(-5.5 * dt));
-      this.currentCamTarget.lerp(activePlayTarget, 1 - Math.exp(-5.5 * dt));
+      targetFov = THREE.MathUtils.clamp(targetFov + this.camZoom * 4.5, 18, 76);
     } else if (this.phase === 'SNAPPING') {
       this.phaseTime += dt;
-      // Stage 1 (0.68s): Snap cleanly into exact identity so the restored silhouette locks razor-sharp on Xuan paper
       const t = Math.min(1, this.phaseTime / 0.68);
       const eased = easeInOutCubic(t);
       this.currentQuat.copy(this.snapStartQuat).slerp(IDENTITY_QUAT, eased);
       this.sculptureGroup.quaternion.copy(this.currentQuat);
 
       if (this.currentLevel.controlMode === 'DUAL_LAYER') {
-        this.layer2Deg = THREE.MathUtils.lerp(this.snapStartLayer2Deg, 0, eased);
+        const targetL2 = this.currentLevel.dualLayerRule?.targetLayer2Deg ?? 0;
+        this.layer2Deg = THREE.MathUtils.lerp(this.snapStartLayer2Deg, targetL2, eased);
         this.applyLayer2Transform();
       }
-      this.revealMaterial.uniforms.uProximityGlow.value = 1.0;
-      this.waterMaterial.uniforms.uProximity.value = 1.0;
-      // Gently melt locked highlight away as the full silhouette settles into pure sumi-ink black
-      this.lockedShadowMaterial.uniforms.uOpacity.value = Math.max(0, 1 - eased);
-      this.setFragmentsAppearance(1.0, 0.0, 1.0);
-
-      // Gently start centering camera toward the completed silhouette
-      this.currentCamPos.lerp(this.camRevealPos, 1 - Math.exp(-1.6 * dt));
-      this.currentCamTarget.lerp(this.camRevealTarget, 1 - Math.exp(-1.8 * dt));
+      if (this.currentLevel.lightRule?.enabled) {
+        this.lightTiltY = THREE.MathUtils.lerp(
+          this.snapStartLightTiltY,
+          this.currentLevel.lightRule.targetTiltY,
+          eased
+        );
+        this.updateShadowCameraAndBeams();
+      }
+      this.compositeMaterial.uniforms.uProximity.value = 1.0;
+      this.compositeMaterial.uniforms.uSolvedClean.value = THREE.MathUtils.smoothstep(eased, 0.35, 1.0);
+      this.backdropMaterial.uniforms.uProximity.value = 1.0;
+      this.backdropMaterial.uniforms.uReveal.value = eased * 0.35;
+      this.tyndallMaterial.uniforms.uProximity.value = 1.0;
+      this.rimUniforms.uRimColor.value.copy(this.goldRimColor);
+      this.rimUniforms.uRimStrength.value = 0.96;
+      this.keyLanternLight.color.copy(this.goldKeyColor);
+      this.frontSpecLight.color.setHex(0xc8c4b0);
+      // Gently begin melting 3D sculpted shards in-place as they lock into the crisp clean silhouette
+      const snapOpacity = 1.0 - THREE.MathUtils.smoothstep(t, 0.55, 1.0) * 0.35;
+      this.setFragmentsAppearance(snapOpacity, 0.0, 1.0);
+      targetFov = this.revealFovDeg;
+      targetViewOffsetY = 0.02;
 
       if (t >= 1) {
-        this.lockedShadowMaterial.uniforms.uOpacity.value = 0;
         this.phase = 'REVEAL';
         this.phaseTime = 0;
         this.emitHudSnapshot(true);
       }
     } else if (this.phase === 'REVEAL') {
       this.phaseTime += dt;
-      this.lockedShadowMaterial.uniforms.uOpacity.value = 0;
-      // Stage 2A (0.0s -> 0.55s): Hold crisp restored shadow silhouette before ink blooms into the real Guilin photo
-      // Stage 2B (0.55s -> 2.55s): Ink-bleed GLSL reveal smoothly blooms from silhouette into real Guilin photograph
       const silhouetteHold = 0.55;
       const bloomDuration = 2.0;
       const bloomT = THREE.MathUtils.clamp((this.phaseTime - silhouetteHold) / bloomDuration, 0, 1);
-      this.revealMaterial.uniforms.uProgress.value = easeInOutCubic(bloomT);
+      const easedBloom = easeInOutCubic(bloomT);
+      this.compositeMaterial.uniforms.uProgress.value = easedBloom;
+      this.compositeMaterial.uniforms.uSolvedClean.value = 1.0;
+      this.backdropMaterial.uniforms.uReveal.value = 0.35 + easedBloom * 0.65;
+      this.tyndallMaterial.uniforms.uFade.value = 1.0 - easedBloom * 0.72;
+      this.sparksMaterial.uniforms.uIntensity.value = 0.22 * (1 - easedBloom * 0.5);
 
-      // Fade 3D floating shards cleanly right as the ink-bleed starts blooming into the real photograph
-      const fadeT = THREE.MathUtils.clamp((this.phaseTime - 0.35) / 0.95, 0, 1);
-      const fragOpacity = 1 - easeOutCubic(fadeT);
-      this.setFragmentsAppearance(fragOpacity, fadeT * 0.45, 1.0);
-
-      // Camera glides smoothly to centered frontal gallery framing of the living Guilin scroll
-      this.currentCamPos.lerp(this.camRevealPos, 1 - Math.exp(-3.4 * dt));
-      this.currentCamTarget.lerp(this.camRevealTarget, 1 - Math.exp(-3.8 * dt));
+      const fadeT = THREE.MathUtils.clamp(this.phaseTime / 0.52, 0, 1);
+      const fragOpacity = 0.65 * (1 - easeOutCubic(fadeT));
+      shouldRenderShadowPass = false;
+      this.setFragmentsAppearance(fragOpacity, 0.0, 1.0);
+      targetFov = this.revealFovDeg;
+      targetViewOffsetY = 0.0;
 
       if (bloomT >= 1) {
         this.phase = 'POSTCARD';
         this.phaseTime = 0;
-        this.scrollRevealMode = 'photo';
+        this.scrollRevealMode = 'illustration';
         this.postcardBlend = 1.0;
-        this.setFragmentsAppearance(0, 0.5, 1.0);
+        this.artStyleBlend = 1.0;
+        this.compositeMaterial.uniforms.uArtStyleBlend.value = 1.0;
+        this.backdropMaterial.uniforms.uReveal.value = 1.0;
+        this.tyndallMaterial.uniforms.uFade.value = 0.25;
+        this.setFragmentsAppearance(0, 0.0, 1.0);
         this.emitHudSnapshot(true);
       }
     } else if (this.phase === 'POSTCARD') {
-      this.lockedShadowMaterial.uniforms.uOpacity.value = 0;
-      // Smoothly transition between real Guilin photo (1.0) and restored silhouette cast shadow (0.0) on the 3D scroll
-      const targetBlend = this.scrollRevealMode === 'photo' ? 1.0 : 0.0;
+      const targetBlend = this.scrollRevealMode === 'silhouette' ? 0.0 : 1.0;
       this.postcardBlend = THREE.MathUtils.damp(this.postcardBlend, targetBlend, 5.5, dt);
-      this.revealMaterial.uniforms.uProgress.value = this.postcardBlend;
-      this.revealMaterial.uniforms.uProximityGlow.value = 1.0;
+      this.artStyleBlend = 1.0;
+      this.compositeMaterial.uniforms.uProgress.value = this.postcardBlend;
+      this.compositeMaterial.uniforms.uArtStyleBlend.value = 1.0;
+      this.compositeMaterial.uniforms.uProximity.value = 1.0;
+      this.compositeMaterial.uniforms.uSolvedClean.value = 1.0;
+      this.backdropMaterial.uniforms.uReveal.value = 0.65 + this.postcardBlend * 0.35;
+      this.tyndallMaterial.uniforms.uFade.value = 0.25;
+      this.sparksMaterial.uniforms.uIntensity.value = 0.14;
 
-      const fragOpacity = THREE.MathUtils.clamp(1 - this.postcardBlend * 1.4, 0, 1);
-      this.setFragmentsAppearance(fragOpacity, (1 - fragOpacity) * 0.35, 1.0);
-
-      this.currentCamPos.lerp(this.camRevealPos, 1 - Math.exp(-3.0 * dt));
-      this.currentCamTarget.lerp(this.camRevealTarget, 1 - Math.exp(-3.0 * dt));
+      // Keep 3D beveled fragments hidden so both photo & silhouette views remain razor-clean with zero 毛边
+      shouldRenderShadowPass = false;
+      this.setFragmentsAppearance(0, 0.0, 1.0);
+      targetFov = this.revealFovDeg;
+      targetViewOffsetY = 0.0;
     }
 
-    // Apply camera transform
-    this.camera.position.copy(this.currentCamPos);
-    this.camera.lookAt(this.currentCamTarget);
+    // Smoothly damp camera FOV & vertical frustum offset (eye stays fixed at SHADOW_EYE_DIST for 1:1 alignment!)
+    const nextFov = THREE.MathUtils.damp(this.currentFovDeg, targetFov, 5.2, dt);
+    const nextOffsetY = THREE.MathUtils.damp(this.currentViewOffsetY, targetViewOffsetY, 5.2, dt);
+    if (Math.abs(nextFov - this.currentFovDeg) > 0.004 || Math.abs(nextOffsetY - this.currentViewOffsetY) > 0.0005) {
+      this.currentFovDeg = nextFov;
+      this.currentViewOffsetY = nextOffsetY;
+      this.applyCameraFraming();
+    }
 
-    // Render frame
+    // 1. Update live offscreen perspective shadow map from centered 3D interlocking jigsaw pieces
+    if (shouldRenderShadowPass) {
+      this.renderShadowPass();
+    }
+
+    // 2. Refresh real-time 3D inter-fragment shadow map once per frame right before main scene render
+    if (this.phase === 'INTRO' || this.phase === 'PLAYING' || this.phase === 'SNAPPING') {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+
+    // 3. Render unified center stage over full-bleed real-photo ink-wash backdrop
     this.renderer.render(this.scene, this.camera);
 
-    // Emit throttled HUD snapshots (~15Hz) so React UI updates smoothly without jank
+    // Emit throttled HUD snapshots (~15Hz)
     if (now - this.lastHudEmit > 68) {
       this.emitHudSnapshot(false);
       this.lastHudEmit = now;
@@ -2148,52 +2672,21 @@ export class ShadowPuzzleEngine {
   }
 
   private computeStars(): number {
-    // Stars measure speed only. Using 灵犀 is tracked separately by the "无提示通关" badge,
-    // so a fast solve with hints still earns 3★.
-    if (this.elapsedSeconds <= this.currentLevel.star3Sec) return 3;
-    if (this.elapsedSeconds <= this.currentLevel.star2Sec) return 2;
+    if (this.hintsUsed === 0 && this.elapsedSeconds <= this.currentLevel.star3Sec) return 3;
+    if (this.hintsUsed <= 1 && this.elapsedSeconds <= this.currentLevel.star2Sec) return 2;
     return 1;
   }
 
   private emitHudSnapshot(force: boolean): void {
-    const { peaksErrDeg, layer2ErrDeg, combinedErrDeg } = this.getEffectiveErrors();
+    const { peaksErrDeg, layer2ErrDeg, lightErrDeg, weightedProximity } = this.getEffectiveErrors();
     const allLocked = this.fragments.length > 0 && this.lockedCount >= this.fragments.length;
     const proximity =
-      this.phase === 'SNAPPING' || this.phase === 'REVEAL' || this.phase === 'POSTCARD'
+      this.phase === 'SNAPPING' || this.phase === 'REVEAL' || this.phase === 'POSTCARD' || allLocked
         ? 1
-        : THREE.MathUtils.clamp(1 - combinedErrDeg / PROXIMITY_FULL_ERR_DEG, 0, 1);
+        : weightedProximity;
 
     this._euler.setFromQuaternion(this.currentQuat, 'YXZ');
     const rollDeg = Math.round(THREE.MathUtils.radToDeg(this._euler.z));
-    const effectiveTol = this.getEffectiveToleranceDeg();
-
-    // Coarse-search cue: only while the shadow is still far from the target, and only for the
-    // dominant axis (including Layer 2 & 3DOF Roll when they dominate).
-    let cueAxis: EngineHudSnapshot['cueAxis'] = null;
-    if (
-      (this.phase === 'PLAYING' || this.phase === 'INTRO') &&
-      combinedErrDeg > effectiveTol * 2
-    ) {
-      if (
-        this.currentLevel.controlMode === 'DUAL_LAYER' &&
-        layer2ErrDeg > Math.max(peaksErrDeg, effectiveTol * 2)
-      ) {
-        cueAxis = this.layer2Deg > 0 ? 'layer2-' : 'layer2+';
-      } else {
-        const absYaw = Math.abs(this._euler.y);
-        const absPitch = Math.abs(this._euler.x);
-        const absRoll =
-          this.currentLevel.controlMode === 'FULL_3DOF' ? Math.abs(this._euler.z) : 0;
-
-        if (absRoll >= absYaw && absRoll >= absPitch && absRoll > THREE.MathUtils.degToRad(effectiveTol * 2)) {
-          cueAxis = this._euler.z > 0 ? 'roll-' : 'roll+';
-        } else if (absYaw >= absPitch) {
-          cueAxis = this._euler.y > 0 ? 'yaw-' : 'yaw+';
-        } else {
-          cueAxis = this._euler.x > 0 ? 'pitch-' : 'pitch+';
-        }
-      }
-    }
 
     if (force) {
       this.lastHudEmit = performance.now();
@@ -2203,23 +2696,36 @@ export class ShadowPuzzleEngine {
       this.phase === 'POSTCARD'
         ? this.scrollRevealMode
         : this.phase === 'REVEAL' && this.phaseTime >= 0.55
-          ? 'photo'
+          ? 'illustration'
           : 'silhouette';
+
+    const hintLimit = this.currentLevel.hintRule.hintLimit;
+    const hintsRemaining = Math.max(0, hintLimit - this.hintsUsed);
+    const hasLightTilt = Boolean(this.currentLevel.lightRule?.enabled);
+    const tol = this.currentLevel.toleranceDeg;
 
     this.onSnapshot({
       levelId: this.currentLevel.id,
       phase: this.phase,
       proximity,
-      peaksAligned: peaksErrDeg <= effectiveTol,
-      layer2Aligned: layer2ErrDeg <= effectiveTol,
+      peaksAligned: peaksErrDeg <= tol,
+      layer2Aligned: layer2ErrDeg <= tol,
       layer2Deg: Math.round(this.layer2Deg),
+      hasLightTilt,
+      lightTiltY: Number(this.lightTiltY.toFixed(3)),
+      targetLightTiltY: this.currentLevel.lightRule?.targetTiltY ?? 0,
+      lightAligned: !hasLightTilt || lightErrDeg <= tol,
       rollDeg,
       elapsedSeconds: this.elapsedSeconds,
       hintsUsed: this.hintsUsed,
-      hintsRemaining: Math.max(0, HINT_QUOTA[this.currentLevel.difficultyTier] - this.hintsUsed),
-      cueAxis,
-      hintNotice: this.hintNotice,
-      isDragging: this.isDragging,
+      hintsRemaining,
+      hintLimit,
+      hintDimTarget: this.hintDimTarget,
+      hintGuidanceText: this.hintGuidanceText,
+      requireSimultaneousDualLock: Boolean(
+        this.currentLevel.controlMode === 'DUAL_LAYER' &&
+          this.currentLevel.dualLayerRule?.requireSimultaneousLock
+      ),
       stars: this.stars,
       hintActive: this.hintTimer > 0,
       revealStage,
@@ -2251,22 +2757,34 @@ export class ShadowPuzzleEngine {
     window.removeEventListener('pointercancel', this.onPointerUp);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onWindowBlur);
     window.removeEventListener('resize', this.onResize);
 
     this.clearGroup(this.sculptureGroup);
     this.clearGroup(this.layer2Group);
     this.clearGroup(this.lockedGroup);
     this.fragments = [];
+    this.shadowRT?.dispose();
+    this.shadowRedMat?.dispose();
+    this.shadowGreenMat?.dispose();
     this.currentSilhouetteTex?.dispose();
     this.currentRealPhotoTex?.dispose();
-    this.xuanPaperTex?.dispose();
-    this.lockedShadowTex?.dispose();
-    this.lockedShadowMaterial?.dispose();
+    this.currentIllustrationTex?.dispose();
+    this.currentInkBackdropTex?.dispose();
     this.lockedEdgeMaterial?.dispose();
-    this.slateMaterial?.dispose();
+    this.frontMaterial?.dispose();
+    this.backMaterial?.dispose();
+    this.edgeMaterial?.dispose();
     this.bronzeMaterial?.dispose();
-    this.waterMaterial?.dispose();
-    this.revealMaterial?.dispose();
+    this.backdropMaterial?.dispose();
+    this.compositeMaterial?.dispose();
+    this.tyndallMaterial?.dispose();
+    this.sparksMaterial?.dispose();
+    this.backdropMesh?.geometry?.dispose();
+    this.compositeVeilMesh?.geometry?.dispose();
+    this.tyndallMesh?.geometry?.dispose();
+    this.sparksPoints?.geometry?.dispose();
+    this.envMapTex?.dispose();
     this.renderer?.dispose();
   }
 }

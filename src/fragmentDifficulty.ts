@@ -7,19 +7,17 @@ export interface DifficultySpec {
   label: string;
   shortLabel: string;
   rank: 0 | 1 | 2 | 3 | 4;
-  /** Maximum normalized bounding-box span (width or height in [0..1]) per shard */
+  /** Maximum normalized bounding-box span (width or height in [0..1]) per sculpted stone shard */
   maxShardSpan: number;
-  /** Maximum normalized polygon area (UV²) per shard */
+  /** Maximum normalized polygon area (UV²) per sculpted stone shard */
   maxShardArea: number;
-  /** Minimum area threshold below which we stop bisecting to avoid microscopic slivers */
+  /** Minimum area threshold below which we stop bisecting to preserve bold polyhedral rock silhouettes */
   minShardArea: number;
-  /** Target minimum shard count per level so even compact landmarks get well-fractured */
+  /** Target minimum shard count per level */
   targetMinShards: number;
-  /** Target maximum shard count per level for optimal sculptural clarity & 60fps shadow performance */
+  /** Target maximum shard count per level */
   targetMaxShards: number;
-  /** Subtle internal fracture seam overlap (UV units) to prevent hairline shadow cracks at 0° */
-  seamOverlap: number;
-  /** Optical depth spread along the light-to-scroll projection ray */
+  /** Optical depth spread along the projection axis */
   depthSpread: number;
   /** Angular alignment win tolerance in degrees */
   toleranceDeg: number;
@@ -37,13 +35,12 @@ export const DIFFICULTY_SPECS: Record<DifficultyTier, DifficultySpec> = {
     label: '序章 · 引导',
     shortLabel: '引导',
     rank: 0,
-    maxShardSpan: 0.65,
-    maxShardArea: 0.25,
-    minShardArea: 0.002,
-    targetMinShards: 7,
-    targetMaxShards: 12,
-    seamOverlap: 0.0028,
-    depthSpread: 2.75,
+    maxShardSpan: 0.28,
+    maxShardArea: 0.042,
+    minShardArea: 0.0040,
+    targetMinShards: 11,
+    targetMaxShards: 14,
+    depthSpread: 3.1,
     toleranceDeg: 3.4,
     speedrunSec: 25,
     star3Sec: 45,
@@ -54,14 +51,13 @@ export const DIFFICULTY_SPECS: Record<DifficultyTier, DifficultySpec> = {
     label: '初窥 · 入门',
     shortLabel: '入门',
     rank: 1,
-    maxShardSpan: 0.23,
-    maxShardArea: 0.028,
-    minShardArea: 0.0022,
-    targetMinShards: 22,
-    targetMaxShards: 28,
-    seamOverlap: 0.0032,
-    depthSpread: 4.0,
-    toleranceDeg: 2.3,
+    maxShardSpan: 0.235,
+    maxShardArea: 0.030,
+    minShardArea: 0.0034,
+    targetMinShards: 16,
+    targetMaxShards: 22,
+    depthSpread: 4.3,
+    toleranceDeg: 2.35,
     speedrunSec: 28,
     star3Sec: 48,
     star2Sec: 95,
@@ -71,14 +67,13 @@ export const DIFFICULTY_SPECS: Record<DifficultyTier, DifficultySpec> = {
     label: '寻幽 · 进阶',
     shortLabel: '进阶',
     rank: 2,
-    maxShardSpan: 0.17,
-    maxShardArea: 0.017,
-    minShardArea: 0.0016,
-    targetMinShards: 32,
-    targetMaxShards: 42,
-    seamOverlap: 0.0032,
+    maxShardSpan: 0.195,
+    maxShardArea: 0.021,
+    minShardArea: 0.0026,
+    targetMinShards: 22,
+    targetMaxShards: 28,
     depthSpread: 5.0,
-    toleranceDeg: 2.0,
+    toleranceDeg: 2.05,
     speedrunSec: 38,
     star3Sec: 65,
     star2Sec: 120,
@@ -88,14 +83,13 @@ export const DIFFICULTY_SPECS: Record<DifficultyTier, DifficultySpec> = {
     label: '叠影 · 双层',
     shortLabel: '双层',
     rank: 3,
-    maxShardSpan: 0.155,
-    maxShardArea: 0.015,
-    minShardArea: 0.0014,
-    targetMinShards: 38,
-    targetMaxShards: 48,
-    seamOverlap: 0.0032,
+    maxShardSpan: 0.180,
+    maxShardArea: 0.0185,
+    minShardArea: 0.0023,
+    targetMinShards: 26,
+    targetMaxShards: 34,
     depthSpread: 5.6,
-    toleranceDeg: 1.85,
+    toleranceDeg: 1.9,
     speedrunSec: 48,
     star3Sec: 80,
     star2Sec: 140,
@@ -105,14 +99,13 @@ export const DIFFICULTY_SPECS: Record<DifficultyTier, DifficultySpec> = {
     label: '化境 · 宗师',
     shortLabel: '宗师',
     rank: 4,
-    maxShardSpan: 0.135,
-    maxShardArea: 0.0115,
-    minShardArea: 0.0011,
-    targetMinShards: 48,
-    targetMaxShards: 60,
-    seamOverlap: 0.0032,
-    depthSpread: 6.4,
-    toleranceDeg: 1.7,
+    maxShardSpan: 0.160,
+    maxShardArea: 0.0150,
+    minShardArea: 0.0020,
+    targetMinShards: 30,
+    targetMaxShards: 38,
+    depthSpread: 6.2,
+    toleranceDeg: 1.75,
     speedrunSec: 62,
     star3Sec: 95,
     star2Sec: 165,
@@ -120,6 +113,9 @@ export const DIFFICULTY_SPECS: Record<DifficultyTier, DifficultySpec> = {
 };
 
 type Vec2 = [number, number];
+
+/** 16:10 canvas aspect ratio so rock fracture angles stay geometrically crisp */
+const ASPECT = 1.6;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -130,6 +126,14 @@ function mulberry32(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+function toIso(p: Vec2): Vec2 {
+  return [p[0] * ASPECT, p[1]];
+}
+
+function fromIso(p: Vec2): Vec2 {
+  return [p[0] / ASPECT, p[1]];
 }
 
 function signedArea(pts: Vec2[]): number {
@@ -199,23 +203,117 @@ function getBounds(pts: Vec2[]): {
   };
 }
 
+/** Exact proper segment-segment intersection test */
+function segmentsIntersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
+  const eps = 1e-7;
+  if (
+    Math.max(a[0], b[0]) < Math.min(c[0], d[0]) - eps ||
+    Math.max(c[0], d[0]) < Math.min(a[0], b[0]) - eps ||
+    Math.max(a[1], b[1]) < Math.min(c[1], d[1]) - eps ||
+    Math.max(c[1], d[1]) < Math.min(a[1], b[1]) - eps
+  ) {
+    return false;
+  }
+
+  const cross = (p: Vec2, q: Vec2, r: Vec2) =>
+    (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+
+  const d1 = cross(a, b, c);
+  const d2 = cross(a, b, d);
+  const d3 = cross(c, d, a);
+  const d4 = cross(c, d, b);
+
+  if (((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) && ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps))) {
+    return true;
+  }
+
+  const onSeg = (p: Vec2, q: Vec2, r: Vec2) =>
+    r[0] >= Math.min(p[0], q[0]) - eps &&
+    r[0] <= Math.max(p[0], q[0]) + eps &&
+    r[1] >= Math.min(p[1], q[1]) - eps &&
+    r[1] <= Math.max(p[1], q[1]) + eps;
+
+  if (Math.abs(d1) <= eps && onSeg(a, b, c)) return true;
+  if (Math.abs(d2) <= eps && onSeg(a, b, d)) return true;
+  if (Math.abs(d3) <= eps && onSeg(c, d, a)) return true;
+  if (Math.abs(d4) <= eps && onSeg(c, d, b)) return true;
+  return false;
+}
+
+/** Verifies a polygon is strictly simple (zero self-intersections, positive area) */
+function isSimplePolygon(poly: Vec2[]): boolean {
+  const n = poly.length;
+  if (n < 3) return false;
+  if (signedArea(poly) <= 1e-6) return false;
+
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      const c = poly[j];
+      const d = poly[(j + 1) % n];
+      if (segmentsIntersect(a, b, c, d)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/** Minimum distance from point `p` to segment `(a, b)` in isotropic coordinates */
+function distPointToSegIso(p: Vec2, a: Vec2, b: Vec2): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-10) return Math.hypot(p[0] - a[0], p[1] - a[1]);
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / lenSq));
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+}
+
 /**
- * Exact 2-Crossing Chord Splitter for ANY simple polygon (convex OR concave).
- * If the straight line `dot(p, normal) = threshold` intersects the polygon boundary at
- * EXACTLY 2 edges, it partitions the polygon into two guaranteed-simple, non-self-intersecting,
- * sliver-free polygons (preserving curved arches & eave silhouettes seamlessly!).
- * Returns `null` if the line hits 0 or >2 edges so the caller can try another oblique cut angle.
+ * Generates crisp angular mineral cleavage / fractured stone break vertices along the chord
+ * between `p0` and `p1` (ZERO circular jigsaw knobs!). Produces 1 to 3 sharp natural stone
+ * facets that interlock seamlessly at Identity rotation without ever spoiling the silhouette.
  */
-function splitSimplePolygonTwoCrossings(
+function buildMineralFracturePoints(
+  p0: Vec2,
+  p1: Vec2,
+  kinks: Array<{ t: number; offsetIso: number }>
+): Vec2[] {
+  const a = toIso(p0);
+  const b = toIso(p1);
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-5 || kinks.length === 0) return [];
+
+  const nx = -dy / len;
+  const ny = dx / len;
+
+  const out: Vec2[] = [];
+  for (const k of kinks) {
+    const px = a[0] + dx * k.t + nx * k.offsetIso;
+    const py = a[1] + dy * k.t + ny * k.offsetIso;
+    out.push(fromIso([px, py]));
+  }
+  return out;
+}
+
+/**
+ * Exact 2-Crossing Chord Splitter that cleaves a polygon along a crisp angular geological
+ * rock-fracture polyline (sharp faceted stone edges — zero jigsaw tabs!).
+ */
+function splitSimplePolygonWithMineralFracture(
   poly: Vec2[],
   nx: number,
   ny: number,
-  threshold: number
-): { neg: Vec2[]; pos: Vec2[] } | null {
+  threshold: number,
+  rand: () => number
+): { neg: Vec2[]; pos: Vec2[]; faceted: boolean } | null {
   const n = poly.length;
   if (n < 3) return null;
 
-  // Evaluate signed distance from cut line; nudge exact zeros by tiny epsilon to avoid vertex tangencies
   const dists = poly.map(([x, y]) => {
     const d = x * nx + y * ny - threshold;
     return Math.abs(d) < 1e-7 ? 1e-7 : d;
@@ -236,76 +334,111 @@ function splitSimplePolygonTwoCrossings(
     }
   }
 
-  // Strictly require exactly 2 boundary crossings to guarantee two simple, disconnected-free polygons
   if (crossings.length !== 2) return null;
-
   const [c0, c1] = crossings;
   if (c0.fromNegToPos === c1.fromNegToPos) return null;
 
-  // Build Chain A: from c0.pt -> vertices (c0.edgeIdx+1 .. c1.edgeIdx) -> c1.pt
-  const chainA: Vec2[] = [c0.pt];
+  const outerA: Vec2[] = [];
   let idx = (c0.edgeIdx + 1) % n;
   while (true) {
-    chainA.push(poly[idx]);
+    outerA.push(poly[idx]);
     if (idx === c1.edgeIdx) break;
     idx = (idx + 1) % n;
   }
-  chainA.push(c1.pt);
 
-  // Build Chain B: from c1.pt -> vertices (c1.edgeIdx+1 .. c0.edgeIdx) -> c0.pt
-  const chainB: Vec2[] = [c1.pt];
+  const outerB: Vec2[] = [];
   idx = (c1.edgeIdx + 1) % n;
   while (true) {
-    chainB.push(poly[idx]);
+    outerB.push(poly[idx]);
     if (idx === c0.edgeIdx) break;
     idx = (idx + 1) % n;
   }
-  chainB.push(c0.pt);
 
-  const cleanA = sanitizeCCW(chainA);
-  const cleanB = sanitizeCCW(chainB);
-  if (cleanA.length < 3 || cleanB.length < 3) return null;
+  const aIso = toIso(c0.pt);
+  const bIso = toIso(c1.pt);
+  const chordLen = Math.hypot(bIso[0] - aIso[0], bIso[1] - aIso[1]);
 
-  // c0.fromNegToPos === true means vertices immediately after c0.edgeIdx are on the POSITIVE side
-  return c0.fromNegToPos ? { pos: cleanA, neg: cleanB } : { neg: cleanA, pos: cleanB };
+  const polyIso = poly.map(toIso);
+  const midIso: Vec2 = [(aIso[0] + bIso[0]) * 0.5, (aIso[1] + bIso[1]) * 0.5];
+  let minClearance = Infinity;
+  for (let i = 0; i < n; i++) {
+    if (i === c0.edgeIdx || i === c1.edgeIdx) continue;
+    const d = distPointToSegIso(midIso, polyIso[i], polyIso[(i + 1) % n]);
+    if (d < minClearance) minClearance = d;
+  }
+
+  const maxAmp = Math.min(chordLen * 0.14, 0.036, minClearance * 0.44);
+  const dir: 1 | -1 = rand() < 0.5 ? 1 : -1;
+  const candidateKinks: Array<Array<{ t: number; offsetIso: number }>> = [];
+
+  if (maxAmp >= 0.007) {
+    // 2-kink angular zigzag geological cleavage line (bold crystal/basalt fracture)
+    candidateKinks.push([
+      { t: 0.34, offsetIso: maxAmp * 0.85 * dir },
+      { t: 0.68, offsetIso: -maxAmp * 0.72 * dir },
+    ]);
+    // 1-kink sharp angled stone wedge fracture
+    candidateKinks.push([{ t: 0.48 + (rand() - 0.5) * 0.16, offsetIso: maxAmp * 0.82 * dir }]);
+    candidateKinks.push([{ t: 0.5, offsetIso: -maxAmp * 0.62 * dir }]);
+  }
+
+  for (const kinks of candidateKinks) {
+    const seamFwd = buildMineralFracturePoints(c0.pt, c1.pt, kinks);
+    if (seamFwd.length === 0) continue;
+    const seamRev = seamFwd.slice().reverse();
+
+    const rawA = sanitizeCCW([c0.pt, ...outerA, c1.pt, ...seamRev]);
+    const rawB = sanitizeCCW([c1.pt, ...outerB, c0.pt, ...seamFwd]);
+
+    if (isSimplePolygon(rawA) && isSimplePolygon(rawB)) {
+      return c0.fromNegToPos
+        ? { pos: rawA, neg: rawB, faceted: true }
+        : { neg: rawA, pos: rawB, faceted: true };
+    }
+  }
+
+  // Crisp straight crystalline cleavage fallback
+  const flatA = sanitizeCCW([c0.pt, ...outerA, c1.pt]);
+  const flatB = sanitizeCCW([c1.pt, ...outerB, c0.pt]);
+  if (!isSimplePolygon(flatA) || !isSimplePolygon(flatB)) return null;
+
+  return c0.fromNegToPos
+    ? { pos: flatA, neg: flatB, faceted: false }
+    : { neg: flatA, pos: flatB, faceted: false };
 }
 
 /**
- * Finds an organic oblique 2-crossing fracture line across a polygon (convex or concave)
- * and splits it cleanly with microscopic internal seam overlap (`seamOverlap`) so 3D cast
- * shadows merge airtight at 0° while outer silhouette contours stay 100% pixel-exact.
+ * Finds an oblique diagonal geological cleavage line across a polygon so landmarks like
+ * pagodas or karst peaks fracture into abstract sculptural shards (NEVER spoiler horizontal stripes!).
  */
-function tryFractureOnce(
+function tryMineralFractureOnce(
   poly: Vec2[],
   spec: DifficultySpec,
   rand: () => number
 ): [Vec2[], Vec2[]] | null {
   const b = getBounds(poly);
   const totalArea = Math.abs(signedArea(poly));
-  if (totalArea < spec.minShardArea * 1.9) return null;
+  if (totalArea < spec.minShardArea * 1.85) return null;
 
-  // Primary cut normal cuts across the longest dimension (horizontal span -> vertical-ish cut)
-  const primaryNormalAngle = b.w >= b.h ? 0 : Math.PI * 0.5;
+  // Strongly prefer oblique crystalline diagonal fracture planes (24°..66°) to break up recognizable
+  // horizontal/vertical landmark silhouettes and create dramatic abstract polyhedral rock forms!
+  const baseAngle = b.w * ASPECT >= b.h ? 0 : Math.PI * 0.5;
   const flip = rand() < 0.5 ? 1 : -1;
-
-  // Try organic oblique angles first (±22°, ±34°, ±12°, 0°), then cross-axis fallback if concave arch blocks
   const candidateOffsetsDeg = [
-    flip * (18 + rand() * 14),
-    -flip * (20 + rand() * 14),
-    flip * 8,
-    0,
-    flip * 42,
-    -flip * 42,
-    90 + flip * 18,
-    90 - flip * 18,
-    90,
+    flip * (28 + rand() * 24),
+    -flip * (32 + rand() * 24),
+    flip * (54 + rand() * 16),
+    -flip * (18 + rand() * 14),
+    flip * 12,
+    90 + flip * 34,
+    90 - flip * 34,
   ];
 
   let bestPair: [Vec2[], Vec2[]] | null = null;
-  let bestBalance = -Infinity;
+  let bestScore = -Infinity;
 
   for (const offsetDeg of candidateOffsetsDeg) {
-    const rad = primaryNormalAngle + (offsetDeg * Math.PI) / 180;
+    const rad = baseAngle + (offsetDeg * Math.PI) / 180;
     const nx = Math.cos(rad);
     const ny = Math.sin(rad);
 
@@ -317,45 +450,35 @@ function tryFractureOnce(
       if (p > maxProj) maxProj = p;
     }
     const extent = maxProj - minProj;
-    if (extent < 0.025) continue;
+    if (extent < 0.028) continue;
 
-    // Try center projection + slight offsets to find a clean balanced 2-crossing chord
     const centroidProj = b.cx * nx + b.cy * ny;
     const fracOffsets = [0, 0.07, -0.07, 0.14, -0.14];
 
     for (const fOff of fracOffsets) {
       const threshold = Math.max(
-        minProj + extent * 0.28,
-        Math.min(maxProj - extent * 0.28, centroidProj + fOff * extent)
+        minProj + extent * 0.27,
+        Math.min(maxProj - extent * 0.27, centroidProj + fOff * extent)
       );
 
-      // Compute exact non-overlapping split first to validate balance
-      const exact = splitSimplePolygonTwoCrossings(poly, nx, ny, threshold);
-      if (!exact) continue;
+      const split = splitSimplePolygonWithMineralFracture(poly, nx, ny, threshold, rand);
+      if (!split) continue;
 
-      const areaNeg = Math.abs(signedArea(exact.neg));
-      const areaPos = Math.abs(signedArea(exact.pos));
-      if (areaNeg < spec.minShardArea * 0.65 || areaPos < spec.minShardArea * 0.65) continue;
+      const areaNeg = Math.abs(signedArea(split.neg));
+      const areaPos = Math.abs(signedArea(split.pos));
+      if (areaNeg < spec.minShardArea * 0.60 || areaPos < spec.minShardArea * 0.60) continue;
 
       const minRatio = Math.min(areaNeg, areaPos) / (areaNeg + areaPos);
-      if (minRatio < 0.18) continue;
+      if (minRatio < 0.21) continue;
 
-      // Apply subtle internal overlap along the cut line only (keeps perimeter 100% exact!)
-      const halfOverlap = Math.min(spec.seamOverlap * 0.5, extent * 0.08);
-      const negSplit = splitSimplePolygonTwoCrossings(poly, nx, ny, threshold + halfOverlap);
-      const posSplit = splitSimplePolygonTwoCrossings(poly, nx, ny, threshold - halfOverlap);
+      const facetBonus = split.faceted ? 0.35 : 0.0;
+      const obliqueBonus = Math.abs(offsetDeg % 90) > 18 ? 0.22 : 0.0;
+      const score = minRatio + facetBonus + obliqueBonus;
 
-      const shardA = negSplit ? negSplit.neg : exact.neg;
-      const shardB = posSplit ? posSplit.pos : exact.pos;
-
-      // Prefer well-balanced cuts aligned with the primary oblique angle
-      const anglePenalty = Math.abs(offsetDeg) > 65 ? 0.18 : 0;
-      const score = minRatio - anglePenalty;
-      if (score > bestBalance) {
-        bestBalance = score;
-        bestPair = [shardA, shardB];
-        // Early accept any great oblique cut on the longest axis
-        if (minRatio >= 0.34 && anglePenalty === 0) {
+      if (score > bestScore) {
+        bestScore = score;
+        bestPair = [split.neg, split.pos];
+        if (split.faceted && minRatio >= 0.34 && obliqueBonus > 0) {
           return bestPair;
         }
       }
@@ -365,11 +488,21 @@ function tryFractureOnce(
   return bestPair;
 }
 
+interface WorkingShard {
+  srcId: string;
+  material: 'slate' | 'bronze';
+  thickness: number;
+  bevelSize: number;
+  isLayer2: boolean;
+  points: Vec2[];
+  splitDepth: number;
+}
+
 /**
  * Spatial-repulsion depth allocator:
- * Assigns depthFactor values across [-0.98, +0.98] so any two shards that are neighbors in
- * the target silhouette are pushed to strongly contrasting depths along the light ray.
- * When rotated off-angle, adjacent fragments scatter dramatically in parallax, hiding the contour!
+ * Assigns contrasting depthFactor values across [-0.98, +0.98] so adjacent shards sit far
+ * apart along the Z projection axis — scattering into an abstract sculptural constellation
+ * when rotated so landmarks are NEVER spoiled prematurely!
  */
 function assignDispersedDepths(shards: SilhouettePieceDef[], rand: () => number): void {
   const n = shards.length;
@@ -386,7 +519,6 @@ function assignDispersedDepths(shards: SilhouettePieceDef[], rand: () => number)
     return { idx, cx: b.cx, cy: b.cy, area: Math.abs(signedArea(s.points)) };
   });
 
-  // Assign largest shards first so major shapes get maximum depth separation from their neighbors
   const order = meta.slice().sort((a, b) => b.area - a.area);
   const used = new Array<boolean>(n).fill(false);
   const assigned: Array<{ cx: number; cy: number; depth: number }> = [];
@@ -415,15 +547,15 @@ function assignDispersedDepths(shards: SilhouettePieceDef[], rand: () => number)
         const depthDiff = Math.abs(candDepth - other.depth);
         const weight = 1 / (dist2D + 0.05);
         const sep = depthDiff / (dist2D + 0.05);
-        if (dist2D < 0.30 && sep < minWeightedSep) {
+        if (dist2D < 0.32 && sep < minWeightedSep) {
           minWeightedSep = sep;
         }
         sumWeightedSep += depthDiff * weight;
       }
 
       const combined =
-        (minWeightedSep === Infinity ? 1.5 : minWeightedSep * 1.55) +
-        sumWeightedSep * 0.04 +
+        (minWeightedSep === Infinity ? 1.6 : minWeightedSep * 1.65) +
+        sumWeightedSep * 0.05 +
         rand() * 0.02;
       if (combined > bestScore) {
         bestScore = combined;
@@ -446,51 +578,21 @@ export interface FracturedLevelResult {
   totalShardCount: number;
 }
 
-interface WorkingShard {
-  srcId: string;
-  material: 'slate' | 'bronze';
-  thickness: number;
-  bevelSize: number;
-  isLayer2: boolean;
-  isAnchor: boolean;
-  points: Vec2[];
-  splitDepth: number;
-}
-
 /**
- * Deterministically fractures a level's exact silhouette polygons into finely sized,
- * sliver-free, depth-dispersed 3D puzzle shards according to its DifficultyTier.
- * Preserves designated landmark anchor pieces (max 1 gentle split) so players always
- * have recognizable visual footholds even on high-difficulty stages.
+ * Deterministically cleaves a level's exact silhouette polygons into irregular faceted
+ * mineral/basalt stone shards along oblique crystalline fracture planes (ZERO jigsaw tabs!).
+ * Outer Guilin landmark silhouettes remain 100% pixel-exact at Identity rotation.
  */
 export function fractureLevelPieces(
   levelId: number,
   sourcePieces: SilhouettePieceDef[],
   tier: DifficultyTier,
-  layer2SourceIds?: string[],
-  anchorSourceIds?: string[]
+  layer2SourceIds?: string[]
 ): FracturedLevelResult {
   const spec = DIFFICULTY_SPECS[tier];
-  const rand = mulberry32(9300 + levelId * 389 + spec.rank * 71);
-
-  // Tutorial prologue keeps the original clean, recognizable pieces intact with gentle depth separation
-  // so brand-new players immediately grasp how 3D fragments converge into a silhouette shadow.
-  if (tier === 'TUTORIAL') {
-    const cleanPieces = sourcePieces.map((src) => ({
-      ...src,
-      points: src.points.map(([x, y]) => [Number(x.toFixed(4)), Number(y.toFixed(4))] as Vec2),
-    }));
-    return {
-      pieces: cleanPieces,
-      totalShardCount: cleanPieces.length,
-    };
-  }
-
+  const rand = mulberry32(9500 + levelId * 419 + spec.rank * 73);
   const layer2Set = new Set(layer2SourceIds ?? []);
-  const anchorSet = new Set(anchorSourceIds ?? []);
-  const isDualLayer = layer2Set.size > 0;
 
-  // Seed working pool with cleaned source polygons
   const pool: WorkingShard[] = [];
   for (const src of sourcePieces) {
     const clean = sanitizeCCW(src.points);
@@ -501,17 +603,14 @@ export function fractureLevelPieces(
       thickness: src.thickness,
       bevelSize: src.bevelSize ?? 0.008,
       isLayer2: layer2Set.has(src.id),
-      isAnchor: anchorSet.has(src.id),
       points: clean,
       splitDepth: 0,
     });
   }
 
-  // Unified Largest-First Priority Fracture Loop:
-  // Breaks large non-anchor regions first while protecting signature landmark anchor pieces
-  // so every level retains readable silhouette clues rather than turning into pure noise.
+  // Largest-First Recursive Oblique Mineral Cleavage Bisection (breaks up horizontal landmark stripes!)
   const finalized: WorkingShard[] = pool.slice();
-  let safety = 120;
+  let safety = 115;
 
   while (finalized.length < spec.targetMaxShards && safety-- > 0) {
     let bestIdx = -1;
@@ -520,34 +619,30 @@ export function fractureLevelPieces(
 
     for (let i = 0; i < finalized.length; i++) {
       const item = finalized[i];
-      const maxDepth = item.isAnchor ? 1 : 6;
-      if (item.splitDepth >= maxDepth) continue;
+      if (item.splitDepth >= 5) continue;
       const area = Math.abs(signedArea(item.points));
-      if (area < spec.minShardArea * 2.0) continue;
+      if (area < spec.minShardArea * 1.85) continue;
       const b = getBounds(item.points);
       const spanRatio = Math.max(b.w, b.h) / spec.maxShardSpan;
       const areaRatio = area / spec.maxShardArea;
       const maxRatio = Math.max(spanRatio, areaRatio);
 
-      if (maxRatio > 1.0 && !item.isAnchor) {
+      if (maxRatio > 1.0) {
         anyOversized = true;
       }
-      // Prioritize oversized non-anchor shapes first; anchor pieces only split if huge
-      const anchorWeight = item.isAnchor ? 0.35 : 1.0;
-      const score = (maxRatio * 1.4 + area * 12) * anchorWeight;
+      const score = maxRatio * 1.45 + area * 14;
       if (score > bestScore) {
         bestScore = score;
         bestIdx = i;
       }
     }
 
-    // Stop once all non-anchor shards are under size/area caps AND we met targetMinShards
     if (bestIdx === -1 || (!anyOversized && finalized.length >= spec.targetMinShards)) {
       break;
     }
 
     const target = finalized[bestIdx];
-    const split = tryFractureOnce(target.points, spec, rand);
+    const split = tryMineralFractureOnce(target.points, spec, rand);
     if (!split) {
       target.splitDepth = 99;
       continue;
@@ -561,7 +656,7 @@ export function fractureLevelPieces(
     );
   }
 
-  // Phase 3: Materialize into SilhouettePieceDef arrays & disperse depths aggressively
+  // Materialize into SilhouettePieceDef arrays & disperse depths aggressively across Z
   const layer1Shards: SilhouettePieceDef[] = [];
   const layer2Shards: SilhouettePieceDef[] = [];
   const subCounters = new Map<string, number>();
@@ -574,28 +669,14 @@ export function fractureLevelPieces(
       Number(x.toFixed(4)),
       Number(y.toFixed(4)),
     ]);
-    const thicknessJitter = 0.84 + rand() * 0.34;
-    // On dual-layer levels, distinguish Layer 2 visually with warm antique bronze vs Layer 1 karst slate
-    const material: 'slate' | 'bronze' = isDualLayer
-      ? item.isLayer2
-        ? 'bronze'
-        : 'slate'
-      : item.isAnchor
-        ? 'bronze'
-        : item.material === 'bronze'
-          ? rand() < 0.78
-            ? 'bronze'
-            : 'slate'
-          : rand() < 0.14
-            ? 'bronze'
-            : 'slate';
+    const thicknessJitter = 0.85 + rand() * 0.42;
 
     const def: SilhouettePieceDef = {
       id: `${item.srcId}_s${count}`,
       points: roundedPts,
       depthFactor: 0,
       thickness: Number((item.thickness * thicknessJitter).toFixed(3)),
-      material,
+      material: 'slate',
       bevelSize: item.bevelSize,
     };
 

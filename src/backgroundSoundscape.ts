@@ -100,17 +100,17 @@ export function getSoundscapeSceneForLevel(levelId: number): SoundscapeSceneId {
   switch (levelId) {
     case 0: // 序章 · 漓江初影
     case 1: // 象鼻山
-    case 2: // 兴坪佳境
+    case 2: // 斜阳映峰 · 兴坪佳境
     case 10: // 遇龙河富里桥
       return 'river_guqin';
-    case 3: // 九马画山
-    case 8: // 阳朔大榕树
+    case 3: // 阳朔月亮山
+    case 8: // 七星公园骆驼山
       return 'mountain_birdsong';
-    case 4: // 日月双塔
-    case 5: // 逍遥楼
-    case 7: // 古南门
+    case 5: // 古榕合门 · 古南门
+    case 6: // 双塔斜照 · 日月双塔
+    case 7: // 登楼望江 · 逍遥楼
       return 'lake_pagoda';
-    case 6: // 东西巷
+    case 4: // 穿梁入巷 · 东西巷
     case 9: // 靖江王府
     default:
       return 'courtyard_guqin';
